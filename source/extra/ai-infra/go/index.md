@@ -12,10 +12,10 @@ course:
   - ["讲师", "Stephen Grider"]
   - ["平台", "Udemy · 英文授课"]
   - ["形式", "边讲边写 · 每章一个可运行的小程序"]
-progress: "从 Hello World 开始，学完了 go 命令、包、import 和 main 函数"
+progress: "学到第二章，用扑克牌练习变量、函数、数组、切片和 range 遍历"
 chapters:
-  - "基础"
-  - "数组与切片"
+  - "Hello World、go 命令与包"
+  - "扑克牌项目：变量、函数、数组与切片"
   - "自定义类型与接收者函数"
   - "结构体"
   - "Map"

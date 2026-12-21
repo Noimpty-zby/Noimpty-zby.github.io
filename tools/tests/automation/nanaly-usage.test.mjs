@@ -21,7 +21,8 @@ let passed = 0
 const test = async (name, fn) => { await fn(); passed++; console.log('  ✓ ' + name) }
 
 const U = await import('../../nanaly/usage.mjs')
-const NOW = Date.parse('2026-09-20T12:00:00Z'), DAY = 86400000
+// readRuns 按当前时间清理过期记录，写入样本也要相对运行时间构造。
+const NOW = Date.now(), DAY = 86400000
 
 const run = (ts, job, tasks) => ({ ts, at: 'x', job, tasks })
 const task = (calls, hit, miss, out) => ({ calls, hit, miss, out })
@@ -71,6 +72,10 @@ await test('★★ 坏掉的私密记账响应不会被当成空数据覆盖', a
 })
 
 await test('★ 过期的、格式坏的记录被剔除，总条数有上限', () => {
+  const cutoff = NOW - U.KEEP_DAYS * DAY
+  const atCutoff = run(cutoff, 'nanaly', { a: task(1, 0, 1, 1) })
+  const expired = { ...atCutoff, ts: cutoff - 1 }
+  assert.deepEqual(U.pruneRuns([expired, atCutoff], NOW), [atCutoff])
   const runs = [
     run(NOW - 200 * DAY, 'nanaly', { a: task(1, 0, 1, 1) }),   // 超出保留期
     run(NOW - DAY, 'nanaly', { a: task(1, 0, 1, 1) }),

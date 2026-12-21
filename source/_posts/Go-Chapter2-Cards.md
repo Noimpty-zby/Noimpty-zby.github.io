@@ -337,3 +337,5 @@ fmt.Println(cards)
 回到开头发牌的问题。如果只关心刚发的牌，`card = newCard()` 就能记住它。如果要把这张牌留在手里，就用 `cards = append(cards, newCard())`。而换牌时，手里的牌既没有增加，也没有减少，找到它原来的位置，给 `cards[i]` 赋个新值就行了。
 
 进一步阅读可以参考 [Go 语言规范中的短变量声明](https://go.dev/ref/spec#Short_variable_declarations)、[切片的追加与复制](https://go.dev/ref/spec#Appending_and_copying_slices)和 [range 子句](https://go.dev/ref/spec#For_range)。
+
+[下一章](/2026/12/21/Go-Chapter3-Deck/)把一副牌切成两段，前一段发到手里，后一段留在桌上。这时如果往手里再添一张牌，桌上的第一张牌也可能跟着变。用刚才的长度和容量就能解释这是怎么回事。

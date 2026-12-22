@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url'
 // container: framed keystrokes on stdin, raw terminal output on stdout.
 const helper = fileURLToPath(new URL('../../../server/runner/shell-session.py', import.meta.url))
 const available = process.platform === 'linux' && spawnSync('python3', ['--version']).status === 0 && spawnSync('bash', ['--version']).status === 0
+// The host fixture inherits the test user's effective UID. The real container
+// tests separately require the unprivileged learner prompt.
+const prompt = process.geteuid?.() === 0 ? /# $/ : /\$ $/
 const frame = (kind, payload) => { const body = Buffer.from(payload); const head = Buffer.alloc(5); head[0] = kind.charCodeAt(0); head.writeUInt32BE(body.length, 1); return Buffer.concat([head, body]) }
 const plain = text => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r/g, '')
 
@@ -57,12 +60,12 @@ async function fixture (t) {
 test('an interactive session keeps directory, exports, aliases, functions and history across a dropped connection', { skip: !available, timeout: 30000 }, async t => {
   const env = await fixture(t)
   const first = env.open()
-  await first.until(/\$ $/)
+  await first.until(prompt)
   first.type('mkdir -p "lesson dir" && cd "lesson dir"\r')
   first.type('export TOPIC="terminal practice"; greet() { echo "hi $1"; }; alias hey="echo alias-ok"\r')
   first.type('echo "marker-$((6*7))"\r')
   await first.until(/marker-42\n/)
-  await first.until(/\$ $/, first.text.indexOf('marker-42'))
+  await first.until(prompt, first.text.indexOf('marker-42'))
   // The page closing is only an end of input; the last prompt's state must already be saved.
   first.hangup()
   await first.exited
@@ -72,10 +75,10 @@ test('an interactive session keeps directory, exports, aliases, functions and hi
   env.persist()
 
   const second = env.open()
-  await second.until(/\$ $/)
+  await second.until(prompt)
   second.type('pwd; echo "$TOPIC"; greet there; hey\r')
   await second.until(/lesson dir\nterminal practice\nhi there\nalias-ok\n/)
-  await second.until(/\$ $/, second.text.indexOf('alias-ok'))
+  await second.until(prompt, second.text.indexOf('alias-ok'))
   // History from the first session is there for the arrow keys: one Up is this session's
   // command, the second is the last command typed before the connection dropped.
   const before = second.text.length
@@ -90,7 +93,7 @@ test('an interactive session keeps directory, exports, aliases, functions and hi
 test('terminal size reaches programs and changes on resize; typed input is not echoed twice', { skip: !available, timeout: 20000 }, async t => {
   const env = await fixture(t)
   const shell = env.open(['--cols', '91', '--rows', '27'])
-  await shell.until(/\$ $/)
+  await shell.until(prompt)
   shell.type('stty size\r')
   await shell.until(/^27 91$/m)
   shell.resize(120, 40)
@@ -105,13 +108,13 @@ test('terminal size reaches programs and changes on resize; typed input is not e
 test('the saved state never lands in the work tree during a session, and history stays out of Git', { skip: !available, timeout: 20000 }, async t => {
   const env = await fixture(t)
   const shell = env.open()
-  await shell.until(/\$ $/)
+  await shell.until(prompt)
   shell.type('ls -A; echo end-of-list\r')
   await shell.until(/end-of-list\n/)
   shell.hangup(); await shell.exited
   env.persist()
   const reopened = env.open()
-  await reopened.until(/\$ $/)
+  await reopened.until(prompt)
   const before = reopened.text.length
   reopened.type('ls -A; echo "files-done"\r')
   await reopened.until(/files-done\n/, before)
@@ -122,7 +125,7 @@ test('the saved state never lands in the work tree during a session, and history
 test('a program that ignores the hangup is stopped and the session still concludes', { skip: !available, timeout: 20000 }, async t => {
   const env = await fixture(t)
   const shell = env.open()
-  await shell.until(/\$ $/)
+  await shell.until(prompt)
   shell.type('trap "" HUP; echo ignoring; sleep 60\r')
   await shell.until(/ignoring\n/)
   const started = Date.now()
@@ -152,9 +155,9 @@ test('the terminal writes its shell pid for scripts that should start where the 
   const env = await fixture(t)
   const pidfile = path.join(env.temporary, 'shell.pid')
   const shell = env.open(['--pidfile', pidfile])
-  await shell.until(/\$ $/)
+  await shell.until(prompt)
   shell.type('mkdir -p deep && cd deep\r')
-  await shell.until(/deep\$ $/)
+  await shell.until(new RegExp('deep' + prompt.source))
   const pid = Number(await fs.readFile(pidfile, 'utf8'))
   assert.equal(await fs.readlink(`/proc/${pid}/cwd`), path.join(env.workspace, 'deep'))
   shell.hangup(); await shell.exited

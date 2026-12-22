@@ -244,7 +244,9 @@ test('file saves preserve symlinks and mode, and incomplete transfers preserve o
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nanaly-file-save-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const target = path.join(directory, 'script.sh'), link = path.join(directory, 'editor.sh');
-  await fs.writeFile(target, 'original\n', { mode: 0o750 });
+  await fs.writeFile(target, 'original\n');
+  // Set the exact mode after creation so the host umask cannot mask out group bits.
+  await fs.chmod(target, 0o750);
   await fs.symlink(target, link);
   const terminals = new TerminalManager({});
   let incomplete = true;

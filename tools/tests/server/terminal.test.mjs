@@ -136,7 +136,7 @@ async function backend(t, sessionOptions = {}) {
   };
   return { base, store, runner, sessions, terminals, api, ticket, open, connect, log };
 }
-const prompt = /\$ $/;
+const prompt = process.geteuid?.() === 0 ? /# $/ : /\$ $/;
 
 test('terminal tickets need the owner token, are single use and only open from allowed origins', { skip: !available, timeout: 30000 }, async t => {
   const api = await backend(t);

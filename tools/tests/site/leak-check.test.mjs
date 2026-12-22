@@ -114,6 +114,27 @@ await check('★★ 上锁页面里有文章链接是正常的', async () => {
 
 console.log('\n上锁检查 · 出错的时候')
 
+await check('首页没有读取成功时，不能报告公开面干净', async () => {
+  const { impl } = stubFetch()
+  const missed = crawlOf(NAV_ONLY)
+  missed.html.delete(SITE + '/')
+  for (const crawl of [null, missed, crawlOf(' ')]) {
+    const out = await withFetch(impl, () => checkLeak(crawl))
+    assert.equal(out.level, 'warn')
+    assert.match(out.detail, /1 项没查成/)
+    assert.ok(out.items.some(i => /公开页/.test(i.where)))
+  }
+})
+
+await check('robots.txt 未拒绝抓取时，摘要应说明还需处理', async () => {
+  const { impl } = stubFetch()
+  const out = await withFetch(url => url.endsWith('/robots.txt') ? new Response('User-agent: *\nAllow: /\n') : impl(url),
+    () => checkLeak(crawlOf(NAV_ONLY)))
+  assert.equal(out.level, 'warn')
+  assert.match(out.detail, /robots\.txt/)
+  assert.doesNotMatch(out.detail, /公开面干净/)
+})
+
 await check('★★ 子检查抛异常，不许把已查实的 bad 降级', async () => {
   const { impl } = stubFetch({ throwOn: '/search.xml' })
   const out = await withFetch(impl, () => checkLeak(crawlOf(NAV_ONLY + `<a href="${POSTS[1]}">x</a>`)))

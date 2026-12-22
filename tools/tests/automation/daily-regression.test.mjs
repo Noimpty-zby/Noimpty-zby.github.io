@@ -2,7 +2,7 @@ import { privateFixture } from '../private-fixture.mjs'
 import { readPrivateContent } from '../../private-content-client.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ process.env.REPORT_WINDOW_HOURS = 'Infinity'
 const { CFG, WINDOW, getComments, getNewPosts } = await import('../../daily-report/sources.mjs')
 const { autoComplete } = await import('../../daily-report/schedule-auto.mjs')
 const { checkLeak, checkBuild } = await import('../../daily-report/health.mjs')
+const { renderEmail, renderSubject, renderJournalLine } = await import('../../daily-report/render.mjs')
 
 const withFetch = async (stub, fn) => {
   const before = globalThis.fetch
@@ -31,6 +32,68 @@ await test('HTTP errors and malformed GitHub JSON cannot masquerade as zero comm
     const result = await withFetch(async () => response, getComments)
     assert.equal(result.ok, false)
   }
+})
+
+await test('linking to the next chapter does not trigger another review of yesterday’s post', async () => {
+  const repo = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'blog-daily-chapters-'))
+  const posts = join(dir, 'source/_posts')
+  const at = hours => new Date(WINDOW.end - hours * 3600000).toISOString()
+  const post = (title, hours) => `---\ntitle: ${title}\ndate: ${at(hours)}\nprivacy: protected\n---\n正文`
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
+  const commit = hours => {
+    git('add', '.')
+    execFileSync('git', ['commit', '-qm', 'chapter'], {
+      cwd: dir, stdio: 'pipe', env: { ...process.env, GIT_COMMITTER_DATE: at(hours), GIT_AUTHOR_DATE: at(hours) }
+    })
+  }
+  try {
+    mkdirSync(posts, { recursive: true })
+    git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid')
+    writeFileSync(join(posts, 'chapter3.md'), post('第三章', 26))
+    writeFileSync(join(posts, '_draft.md'), post('第四章', 25))
+    commit(25)
+    writeFileSync(join(posts, 'chapter3.md'), post('第三章', 26) + '\n下一章见第四章')
+    renameSync(join(posts, '_draft.md'), join(posts, 'chapter4.md'))
+    commit(2)
+    writeFileSync(join(posts, 'chapter4.md'), post('第四章', 25) + '\n补图')
+    commit(1)
+    process.chdir(dir)
+    const result = await getNewPosts()
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.items.map(p => p.title), ['第四章'])
+
+    // 同一窗口若有四篇新文章，最多只点评三篇，统计仍应计入全部四篇。
+    for (const title of ['第五章', '第六章', '第七章']) writeFileSync(join(posts, title + '.md'), post(title, 1))
+    commit(0.5)
+    const newPosts = await getNewPosts()
+    assert.equal(newPosts.items.length, 3)
+    assert.equal(newPosts.skipped, 1)
+    const data = { newPosts, comments: { ok: true, items: [] }, traffic: { ok: true, pageviews: 0 },
+      feedbacks: [], health: { checks: [], worst: 'ok' } }
+    assert.match(renderSubject(data), /4 篇新文章/)
+    assert.match(renderJournalLine(data), /4 篇新文章/)
+    assert.match(renderEmail(data), /另有 1 篇/)
+  } finally { process.chdir(repo); rmSync(dir, { recursive: true, force: true }) }
+})
+
+await test('a failed source cannot be reported as a quiet day or zero new posts', async () => {
+  const fixture = await privateFixture()
+  const data = { newPosts: { ok: false }, comments: { ok: true, items: [] }, traffic: { ok: true, pageviews: 0, pages: [] },
+    health: { checks: [], worst: 'ok' } }
+  try {
+    assert.doesNotMatch(renderSubject(data), /一切平静/)
+    process.env.DEEPSEEK_API_KEY = 'offline-fixture'
+    process.env.DEEPSEEK_API_BASE = 'https://fixture.invalid'
+    const { writeOpening } = await import('../../daily-report/narrate.mjs')
+    let facts
+    await withFetch(async (url, init) => {
+      if (url !== 'https://fixture.invalid/chat/completions') throw new Error('Unexpected request')
+      facts = JSON.parse(init.body).messages[1].content
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'Example' } }] })
+    }, () => writeOpening(data))
+    assert.match(facts, /新文章数据没取到/)
+    assert.doesNotMatch(facts, /没发新文章/)
+  } finally { fixture.close() }
 })
 
 await test('Chinese filenames survive Git output and future/draft posts stay out of daily reports', async () => {
@@ -85,6 +148,22 @@ await test('queued and timed-out deployments never report all successful', async
   for (const [status, conclusion, level] of [['in_progress', null, 'warn'], ['completed', 'timed_out', 'bad']]) {
     const result = await withFetch(async () => Response.json({ workflow_runs: [{ status, conclusion }] }), checkBuild)
     assert.equal(result.level, level)
+    assert.doesNotMatch(result.detail, /全部成功/)
+  }
+})
+
+await test('deployment summaries distinguish actual successes from missing or cancelled runs', async () => {
+  const success = { status: 'completed', conclusion: 'success', head_branch: 'main' }
+  const check = runs => withFetch(async () => Response.json({ workflow_runs: runs }), checkBuild)
+  const single = await check([success])
+  assert.equal(single.level, 'ok')
+  assert.match(single.detail, /1 次/)
+  const cancelled = await check([success, { ...success, conclusion: 'cancelled' }])
+  assert.doesNotMatch(cancelled.detail, /全部成功/)
+  assert.match(cancelled.detail, /2 次/)
+  for (const runs of [undefined, {}, []]) {
+    const result = await check(runs)
+    assert.equal(result.level, 'warn')
     assert.doesNotMatch(result.detail, /全部成功/)
   }
 })

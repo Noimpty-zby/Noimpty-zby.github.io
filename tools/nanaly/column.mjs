@@ -209,14 +209,10 @@ export const writeColumn = async ({ comments = [] } = {}) => {
 材料：
 ${ctx || '（这段时间站上很安静，没什么事发生。那就写「安静」本身。）'}`, 1600, { label: '随笔' })
 
-  if (!raw) { console.log('  没能调用模型，这周跳过'); return null }
+  if (!raw) throw new Error('随笔生成失败，本周没有发布新随笔')
 
   const parsed = parseColumn(raw)
-  if (!parsed) {
-    console.log('  她输出的格式不对，这周跳过（宁可不发，也不发一篇标题坏掉的）')
-    console.log('  开头 200 字：' + String(raw).slice(0, 200).replace(/\n/g, ' '))
-    return null
-  }
+  if (!parsed) throw new Error('随笔格式不符合要求，未写入文章')
   const { title } = parsed
   // 发出去之前数一遍 AI 腔，有就让她改一次（见 tone.mjs）
   const content = await polish(parsed.content, ask, { label: '随笔改稿' })

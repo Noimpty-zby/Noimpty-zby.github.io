@@ -56,6 +56,7 @@ const tasks = {
     // 只清掉孤儿批注、一条新的都没写，也得提交 ——
     // 不提交的话那次清理只存在于这台马上就要销毁的 runner 上，等于没做
     if ((r.wrote || r.pruned) && !r.dry && !DRY) await commitNotes()
+    if (r.failed) throw new Error(`${r.failed} 篇文章生成批注失败，另有 ${r.wrote} 篇生成成功`)
     return r
   },
   async news () {

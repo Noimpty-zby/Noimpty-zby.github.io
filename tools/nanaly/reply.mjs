@@ -196,5 +196,7 @@ export const autoReply = async () => {
   if (replied) {
     note('reply', `替主人回了 ${replied} 条读者留言，在 ${[...new Set(answered)].slice(0, 3).map(t => `/${String(t).replace(/^\/+/, '')}`).join('、')}`)
   }
+  // 本轮候选都需要回复。保留成功记录后再上报失败，下次仍按评论标记去重。
+  if (replied < todo.length) throw new Error(`${todo.length - replied} 条回复生成或发送失败，已成功 ${replied} 条`)
   return { candidates: todo.length, replied }
 }

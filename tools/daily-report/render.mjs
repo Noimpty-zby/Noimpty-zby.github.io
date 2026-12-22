@@ -60,9 +60,9 @@ const trafficCard = t => {
   // 把这两件事说成同一件，就是在拿一句自信的假话糊弄自己。
   if (!t.pageviews) {
     return card('访问情况', empty(t.everRecorded == null
-      ? '过去 24 小时没有访问记录，历史统计未取得，无法判断是否为首次记录。'
+      ? '统计时段内没有访问记录，历史统计未取得，无法判断是否为首次记录。'
       : t.everRecorded
-      ? '过去 24 小时没有访问记录。（你自己的浏览已被排除，所以这代表确实没有别人来）'
+      ? '统计时段内没有访问记录，已排除你自己的浏览。'
       : '一条访问记录都没有 —— 连历史数据也没有，多半是前端埋点没装上：检查 _config.noimpty.yml 里的 NOIMPTY_GC_CODE 是不是还空着。'))
   }
   const avg = t.visits ? Math.round(t.totaltime / t.visits) : 0
@@ -82,7 +82,7 @@ const trafficCard = t => {
 
 const commentCard = (c, screen) => {
   if (!c.ok) return card('新评论', empty('没取到 —— ' + c.why))
-  if (!c.items.length) return card('新评论', empty('过去 24 小时没有新评论。'))
+  if (!c.items.length) return card('新评论', empty('统计时段内没有新评论。'))
   const flaggedUrls = new Set(screen.flagged.map(f => f.url))
   const body = c.items.map(it => {
     const bad = flaggedUrls.has(it.url)
@@ -105,7 +105,7 @@ const commentCard = (c, screen) => {
 
 const postCard = (p, feedbacks) => {
   if (!p.ok) return card('新文章', empty('没取到 —— ' + p.why))
-  if (!p.items.length) return card('新文章', empty('过去 24 小时没有新文章。'))
+  if (!p.items.length) return card('新文章', empty('统计时段内没有新文章。'))
   const body = p.items.map((post, i) => `
     <div style="padding:0 0 12px;margin:0 0 12px;border-bottom:1px solid ${C.line}">
       <div style="font-size:14px;font-weight:600;color:${C.text};margin:0 0 4px">${esc(post.title)}</div>
@@ -114,7 +114,8 @@ const postCard = (p, feedbacks) => {
       </div>
       <div style="padding:10px 12px;background:rgba(233,89,120,.08);border-left:3px solid ${C.accent};border-radius:0 8px 8px 0;font-size:13px;color:${C.text};white-space:pre-wrap">${esc(feedbacks[i] || '')}</div>
     </div>`).join('')
-  return card('新文章 · 娜娜莉读后反馈', body.replace(/border-bottom:1px solid [^;]+;?/, (m, o) => m))
+  const more = p.skipped ? empty(`另有 ${p.skipped} 篇新文章，本次只点评最新的 ${p.items.length} 篇。`) : ''
+  return card('新文章 · 娜娜莉读后反馈', body + more)
 }
 
 const scheduleCard = sc => {
@@ -218,12 +219,14 @@ export const renderEmail = ({ opening, traffic, comments, screen, newPosts, feed
 export const renderSubject = ({ traffic, comments, newPosts, health }) => {
   const bits = []
   if (health.worst === 'bad') bits.push('⚠️ 有问题要处理')
+  else if (health.worst === 'warn') bits.push('健康检查有项目需留意')
+  if (!traffic.ok || !comments.ok || !newPosts.ok) bits.push('部分数据未取到')
   // GoatCounter 不提供访客数（visitors 恒为 null），只判 visitors 的话
   // 一个 500 次浏览的日子标题也会写「一切平静」。
   if (traffic.ok && traffic.visitors) bits.push(`${traffic.visitors} 人来看`)
   else if (traffic.ok && traffic.pageviews) bits.push(`${traffic.pageviews} 次浏览`)
   if (comments.ok && comments.items.length) bits.push(`${comments.items.length} 条新评论`)
-  if (newPosts.ok && newPosts.items.length) bits.push(`${newPosts.items.length} 篇新文章`)
+  if (newPosts.ok && newPosts.items.length) bits.push(`${newPosts.total ?? newPosts.items.length} 篇新文章`)
   const d = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' })
   return `[博客日报] ${d} · ${bits.length ? bits.join(' · ') : '一切平静'}`
 }
@@ -239,7 +242,7 @@ export const renderJournalLine = ({ traffic, comments, newPosts, health }) => {
   if (!comments.ok) bits.push('评论没取到')
   else if (comments.items.length) bits.push(`${comments.items.length} 条新评论`)
   if (!newPosts.ok) bits.push('新文章没取到')
-  else if (newPosts.items.length) bits.push(`${newPosts.items.length} 篇新文章`)
+  else if (newPosts.items.length) bits.push(`${newPosts.total ?? newPosts.items.length} 篇新文章`)
   const flagged = (health.checks || []).filter(c => c.level !== 'ok').map(c => c.name)
   bits.push(flagged.length ? `健康检查要留意：${flagged.join('、')}` : '健康检查全绿')
   const d = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' })

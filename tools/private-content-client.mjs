@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { PRIVATE_CONTENT_NAMES, validatePrivateContent } from '../server/lib/private-content.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -16,6 +17,24 @@ const conflict = current => {
   // Never include private data when an Error is printed to public Actions logs.
   Object.defineProperty(error, 'current', { value: current })
   return error
+}
+
+const READ_BACKOFF_MS = [250, 750]
+const REQUEST_TIMEOUT_MS = 15000
+const TIMEOUT_CODES = ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']
+// 只允许预先定义的分类进入公开日志。原始异常和 cause 可能含地址或凭据。
+const connectionError = (error, writing, signal) => {
+  const code = error?.cause?.code || error?.code
+  let reason
+  if (signal.aborted || error?.name === 'TimeoutError' || TIMEOUT_CODES.includes(code)) reason = '请求超时'
+  else if (['EAI_AGAIN', 'ENOTFOUND'].includes(code)) reason = 'DNS 解析失败'
+  else if (['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code)) reason = '连接中断'
+  else if (code === 'ECONNREFUSED') reason = '连接被拒绝'
+  else if (['EHOSTUNREACH', 'ENETUNREACH'].includes(code)) reason = '网络不可达'
+  const retryable = !writing && Boolean(reason)
+  if (!reason && /^(CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(code)) reason = 'TLS 校验失败'
+  const suffix = writing ? '，写入结果未知，请先核对后端记录。' : '，未能读取资料。'
+  return Object.assign(fail('私密后端' + (reason || '连接失败') + suffix), { retryable })
 }
 
 async function configuredTransport() {
@@ -46,33 +65,50 @@ async function configuredTransport() {
     origin = url.origin
   } catch { throw fail('私密后端地址必须是 HTTPS Origin。') }
   const token = process.env.NANALY_AGENT_TOKEN
-  const request = async (name, body) => {
+  const request = async (name, body, signal) => {
     let response
     try {
       response = await fetch(origin + '/api/automation/private-content/' + name, {
         method: body ? 'PUT' : 'GET', headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000), redirect: 'error', credentials: 'omit', cache: 'no-store'
+        body: body ? JSON.stringify(body) : undefined, signal, redirect: 'error', credentials: 'omit', cache: 'no-store'
       })
-    } catch { throw fail('私密后端连接失败，资料未保存。') }
+    } catch (error) { throw connectionError(error, !!body, signal) }
+    // HTTP 错误可能返回 HTML。除了写入冲突所需的最新版本，不处理错误正文。
+    if (!response.ok && !(body && response.status === 409)) {
+      await response.body?.cancel().catch(() => {})
+      throw Object.assign(fail('私密后端请求失败（HTTP ' + response.status + '）。'), { status: response.status })
+    }
     const reader = response.body?.getReader(), chunks = []
     let size = 0, result
     try {
       if (!reader) throw fail('私密后端响应为空。')
       while (true) {
-        const { done, value } = await reader.read()
+        const { done, value } = await reader.read().catch(error => { throw connectionError(error, !!body, signal) })
         if (done) break
         size += value.byteLength
         if (size > 1200000) throw fail('私密后端响应过大。')
         chunks.push(value)
       }
-      result = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    } catch { throw fail('私密后端响应无效，资料未保存。') }
-    finally { await reader?.cancel().catch(() => {}) }
+    } finally { await reader?.cancel().catch(() => {}) }
+    try { result = JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+    catch { throw fail('私密后端响应无效。') }
     if (response.status === 409) throw conflict(result)
-    if (!response.ok) throw Object.assign(fail('私密后端请求失败（HTTP ' + response.status + '）。'), { status: response.status })
     return result
   }
-  return { get: name => request(name), put: (name, revision, data) => request(name, { revision, data }) }
+  // 每份资料的读取与退避共用 15 秒。只重试断线的 GET，写入结果未知时不重放。
+  const get = async (name, batch) => {
+    const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    const signal = batch ? AbortSignal.any([deadline, batch]) : deadline
+    for (let attempt = 0; ; attempt++) {
+      try { return await request(name, undefined, signal) }
+      catch (error) {
+        if (!error.retryable || signal.aborted || attempt >= READ_BACKOFF_MS.length) throw error
+        try { await sleep(READ_BACKOFF_MS[attempt], undefined, { signal }) }
+        catch { throw fail('私密后端请求超时，未能读取资料。') }
+      }
+    }
+  }
+  return { get, put: (name, revision, data) => request(name, { revision, data }, AbortSignal.timeout(REQUEST_TIMEOUT_MS)) }
 }
 
 // Independent clients let offline tests model two concurrent automation jobs.
@@ -97,8 +133,15 @@ export function createPrivateContentClient({ transport } = {}) {
     async initialize() {
       loaded = null; pending.clear(); dirty.clear()
       backend ||= await configuredTransport()
-      const values = await Promise.all(PRIVATE_CONTENT_NAMES.map(async name => [name, check(name, await backend.get(name))]))
-      loaded = Object.fromEntries(values)
+      const batch = new AbortController()
+      try {
+        const values = await Promise.all(PRIVATE_CONTENT_NAMES.map(async name => [name, check(name, await backend.get(name, batch.signal))]))
+        loaded = Object.fromEntries(values)
+      } catch (error) {
+        // 任一必需资料确认失败时，停止其他读取和排队中的重试。
+        batch.abort()
+        throw error
+      }
     },
     read(name) {
       ensure(name)

@@ -228,6 +228,7 @@ export const buildNotes = async () => {
   }
 
   let wrote = 0
+  let failed = 0
   let notesCount = 0
   const written = []
   for (const item of batch) {
@@ -237,20 +238,25 @@ export const buildNotes = async () => {
     const listed = paras.slice(0, 40).map((p, i) => `[${i}] ${p.slice(0, 260)}`).join('\n\n')
     const out = await ask(PERSONA, notePrompt(title.trim(), listed, digest({ limit: 8 })), 900, { label: '批注' })
 
-
-    if (!out) { console.log(`  ${title.trim()} 没能调用模型，跳过`); continue }
+    if (!out) { failed++; console.log(`  ${title.trim()} 没能调用模型，跳过`); continue }
     let parsed
     try {
       const m = out.match(/\{[\s\S]*\}/)
       parsed = JSON.parse(m ? m[0] : out)
     } catch (_) {
+      failed++
       console.log(`  ${title.trim()} 返回的不是合法 JSON，跳过`)
       continue
     }
 
     const notes = parseNotes(parsed, paras)
 
-    if (!notes.length) { console.log(`  ${title.trim()} 没产出有效批注`); continue }
+    if (!notes.length) {
+      // 模型可以主动不写批注。缺少列表或所有条目都不合法则要报告失败。
+      if (!Array.isArray(parsed?.notes) || parsed.notes.length) failed++
+      console.log(`  ${title.trim()} 没产出有效批注`)
+      continue
+    }
 
     store[item.path] = { hash: item.hash, title: title.trim(), notes }
     wrote++
@@ -261,8 +267,9 @@ export const buildNotes = async () => {
   }
 
   // 只清了孤儿、没写新批注，也是一次必须落盘并提交的改动
-  if (!wrote && !orphans.length) { console.log('  没有新增批注，也没有要清的'); return { wrote: 0, pruned: 0 } }
-  if (DRY) { console.log('\n  [演练] 不写文件'); return { wrote, pruned: orphans.length, dry: true } }
+  const result = { wrote, pruned: orphans.length, failed }
+  if (!wrote && !orphans.length) { console.log('  没有新增批注，也没有要清的'); return result }
+  if (DRY) { console.log('\n  [演练] 不写文件'); return { ...result, dry: true } }
 
   if (!existsSync('source/_data')) mkdirSync('source/_data', { recursive: true })
   writeFileSync(DATA, JSON.stringify(store, null, 2) + '\n')
@@ -271,7 +278,7 @@ export const buildNotes = async () => {
   if (wrote) done.push(`给 ${written.slice(0, 3).map(t => `《${t}》`).join('、')}${written.length > 3 ? ` 等 ${written.length} 篇` : ''} 写了 ${notesCount} 条旁注`)
   if (orphans.length) done.push(`清掉 ${orphans.length} 条贴不回去的旧批注`)
   note('notes', done.join('，'))
-  return { wrote, pruned: orphans.length }
+  return result
 }
 
 export const commitNotes = async () => {

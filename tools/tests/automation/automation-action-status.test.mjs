@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { privateFixture } from '../private-fixture.mjs'
 
 process.env.GITHUB_TOKEN = 'offline-fixture'
@@ -71,5 +74,60 @@ await test('one failed reaction does not prevent the next target, but still fail
     assert.deepEqual(mutated, ['bad', 'good'])
     await commitJournal()
     assert.match(fixture.read('journal').data.entries[0].what, /给 1 篇文章贴了表情/)
+  } finally { fixture.close() }
+})
+
+// Exercise the actual CLI exit status with synthetic model and GitHub replies.
+// No repository checkout, model credentials, or mail settings enter this fixture.
+await test('reply, column and notes failures reach the workflow without discarding successful work', async () => {
+  const fixture = await privateFixture()
+  const cwd = fixture.directory
+  const posts = join(cwd, 'source/_posts')
+  const stub = join(cwd, 'offline.mjs')
+  try {
+    mkdirSync(posts, { recursive: true })
+    writeFileSync(join(posts, 'post.md'), '---\ntitle: Example\ndate: 2020-01-01 10:00:00\n---\n'
+      + ['a', 'b', 'c'].map(letter => letter.repeat(80)).join('\n\n'))
+    writeFileSync(stub, `
+      const connection = nodes => ({ nodes, pageInfo: { hasNextPage: false, hasPreviousPage: false } })
+      const comments = ['bad', 'good'].map(id => ({
+        id, author: { login: 'visitor' }, createdAt: new Date(Date.now() - 36000000).toISOString(),
+        body: 'Question', replies: connection([])
+      }))
+      globalThis.fetch = async (url, options) => {
+        if (url === 'https://fixture.invalid/chat/completions') {
+          return Response.json({ choices: [{ finish_reason: 'stop', message: { content: process.env.ANSWER } }] })
+        }
+        if (url === 'https://fixture.invalid/2020/01/01/post/') return new Response('<div id="article-container">Post</div>')
+        if (url !== 'https://api.github.com/graphql') throw new Error('Unexpected request')
+        const { query, variables } = JSON.parse(options.body)
+        if (!/mutation/.test(query)) {
+          const post = { id: 'p', title: '2020/01/01/post/', reactions: connection([]), comments: connection(comments) }
+          return Response.json({ data: { repository: { discussions: connection([post]) } } })
+        }
+        if (variables.r === 'bad') return Response.json({ message: 'Unavailable' }, { status: 503 })
+        return Response.json({ data: { addDiscussionComment: { comment: { url: 'https://fixture.invalid/success' } } } })
+      }
+    `)
+    const run = (action, answer) => spawnSync(process.execPath, ['--import', stub, resolve('tools/nanaly/run.mjs'), action], {
+      cwd, encoding: 'utf8', timeout: 10000,
+      env: { PATH: process.env.PATH, HOME: cwd, NANALY_PRIVATE_TEST_MODE: '1', NANALY_PRIVATE_TEST_DIR: cwd,
+        GITHUB_TOKEN: 'fixture', SITE_URL: 'https://fixture.invalid', DEEPSEEK_API_BASE: 'https://fixture.invalid',
+        DEEPSEEK_API_KEY: 'fixture', ANSWER: answer }
+    })
+    const reply = run('reply', 'Example reply')
+    assert.equal(reply.status, 1, reply.stdout)
+    assert.match(reply.stderr, /reply 失败.*1 条.*已成功 1 条/)
+    assert.match(fixture.read('journal').data.entries[0].what, /回了 1 条/)
+    const column = run('column', 'invalid-column-body')
+    assert.equal(column.status, 1, column.stdout)
+    assert.match(column.stderr, /column 失败.*格式/)
+    assert.doesNotMatch(column.stdout + column.stderr, /invalid-column-body/)
+    assert.deepEqual(readdirSync(posts), ['post.md'])
+    const notes = run('notes', 'invalid-json')
+    assert.equal(notes.status, 1, notes.stdout)
+    assert.match(notes.stderr, /notes 失败.*1 篇/)
+    const empty = run('notes', '{"notes":[]}')
+    assert.equal(empty.status, 0, empty.stderr)
   } finally { fixture.close() }
 })

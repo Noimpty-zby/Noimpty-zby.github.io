@@ -113,7 +113,7 @@ export const checkLeak = async (crawl) => {
   }
 
   const locked = (manifest.entries || []).map(e => e.path)
-  const publicPaths = new Set(manifest.publicPaths || ['/'])
+  const publicPaths = new Set(['/', ...(manifest.publicPaths || [])])
   const postPaths = locked.filter(p => /^\/\d{4}\//.test(p))
 
   if (!locked.length) {
@@ -142,20 +142,19 @@ export const checkLeak = async (crawl) => {
    * 至于公开页上会不会写出「屋里放着什么」（课程名、技术栈这类人话），
    * 那是另一回事，由 tools/checks/leakcheck.mjs 在构建时按敏感词查，
    * pages.yml 里红了就不部署。别把那件事挪到这里来做。 */
-  if (crawl) {
-    crawl.html.forEach((body, url) => {
-      const where = url.replace(CFG.site, '') || '/'
-      if (!publicPaths.has(where)) return          // 上锁页面里有链接是正常的
-      const hit = postPaths.filter(p => body.includes(`href="${p}"`) || body.includes(`href='${p}'`))
-      if (hit.length) {
-        out.items.push({ where: `公开页 ${where}`, note: `挂着 ${hit.length} 篇文章的链接：${hit.slice(0, 3).join('、')}`, leak: true })
-        out.level = LEVEL.bad
-        bad++
-      }
-    })
-  } else {
-    out.level = LEVEL.warn
-    out.items.push({ where: '公开页面', note: '这次没能抓取，只查了 feed 和索引', leak: false })
+  // 抓取失败的页面不会出现在 html 中。逐个核对应该公开的页面才能发现漏查。
+  for (const where of publicPaths) {
+    const body = crawl?.html.get(CFG.site + where)
+    if (!body?.trim()) {
+      failed += degrade(`公开页 ${where}`, new Error('未取得页面内容'))
+      continue
+    }
+    const hit = postPaths.filter(p => body.includes(`href="${p}"`) || body.includes(`href='${p}'`))
+    if (hit.length) {
+      out.items.push({ where: `公开页 ${where}`, note: `挂着 ${hit.length} 篇文章的链接：${hit.slice(0, 3).join('、')}`, leak: true })
+      out.level = LEVEL.bad
+      bad++
+    }
   }
 
   // ② feed 和 sitemap 应该已经不存在
@@ -198,19 +197,22 @@ export const checkLeak = async (crawl) => {
   // ④ robots.txt
   try {
     const rb = await text(`${CFG.site}/robots.txt`, 15000)
-    if (!rb.ok || !/Disallow:\s*\/\s*$/m.test(rb.body)) {
-      out.items.push({ where: '爬虫', note: 'robots.txt 没有拒绝全站抓取 —— 内容会被搜索引擎收录', leak: true })
+    if (!rb.ok) {
+      failed += degrade('爬虫', new Error(`robots.txt 返回 HTTP ${rb.status}`))
+    } else if (!/^Disallow:[ \t]*\/[ \t]*\r?$/m.test(rb.body)) {
+      out.items.push({ where: '爬虫', note: 'robots.txt 没有拒绝全站抓取，页面可能被搜索引擎收录', leak: true })
       if (out.level === LEVEL.ok) out.level = LEVEL.warn
     } else {
       out.items.push({ where: '爬虫', note: 'robots.txt 已拒绝全站抓取', leak: false })
     }
   } catch (e) { failed += degrade('爬虫', e) }
 
-  out.detail = bad
-    ? `发现 ${bad} 处漏洞`
-    : failed
-      ? `${locked.length} 个路径上锁（含 ${postPaths.length} 篇文章），查到的都干净，但有 ${failed} 项没查成`
-      : `${locked.length} 个路径上锁（含 ${postPaths.length} 篇文章），公开面干净`
+  const summary = [`${locked.length} 个路径上锁（含 ${postPaths.length} 篇文章）`]
+  if (bad) summary.push(`发现 ${bad} 处漏洞`)
+  if (failed) summary.push(`${failed} 项没查成`)
+  if (out.items.some(i => i.where === '爬虫' && i.leak)) summary.push('robots.txt 没有拒绝全站抓取')
+  if (out.level === LEVEL.ok) summary.push('公开面干净')
+  out.detail = summary.join('，')
   return out
 }
 
@@ -259,22 +261,26 @@ export const checkBuild = async () => {
       `https://api.github.com/repos/${CFG.repo}/actions/workflows/pages.yml/runs?per_page=5`,
       { headers: { Authorization: `Bearer ${CFG.ghToken}`, accept: 'application/vnd.github+json' }, signal: T(20000) })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const runs = (await res.json()).workflow_runs || []
-    if (!runs.length) { out.detail = '最近没有构建记录'; return out }
+    const runs = (await res.json()).workflow_runs
+    if (!Array.isArray(runs)) throw new Error('GitHub 没有返回构建记录列表')
+    if (!runs.length) { out.level = LEVEL.warn; out.detail = '最近没有构建记录，无法确认部署状态'; return out }
     const last = runs[0]
     const isFailure = r => ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(r.conclusion)
+    const isSuccess = r => r.status === 'completed' && r.conclusion === 'success'
     const failed = runs.filter(isFailure).length
-    out.items.push({ where: '最近一次', note: `${last.display_title?.slice(0, 40) || last.head_branch} → ${last.conclusion || last.status}` })
+    const successful = runs.filter(isSuccess).length
+    out.items.push({ where: '最近一次', note: `${last.display_title?.slice(0, 40) || last.head_branch || 'Pages'} → ${last.conclusion || last.status || '状态未知'}` })
     if (isFailure(last)) {
       out.level = LEVEL.bad
-      out.detail = '最近一次构建失败了，站上还是旧版本'
-    } else if (last.status !== 'completed' || last.conclusion !== 'success') {
+      // 私密后端检查和静态发布独立进行，单凭工作流结论无法断定线上版本。
+      out.detail = '最近一次 Pages 工作流失败，请查看失败的任务和实际部署结果'
+    } else if (!isSuccess(last)) {
       out.level = LEVEL.warn
       out.detail = `最近一次部署尚未成功（${last.conclusion || last.status || '状态未知'}）`
-    } else if (failed) {
+    } else if (successful < runs.length) {
       out.level = LEVEL.warn
-      out.detail = `最近 5 次里有 ${failed} 次失败`
-    } else out.detail = '最近 5 次构建全部成功'
+      out.detail = `最近 ${runs.length} 次运行中，${successful} 次成功，${failed} 次失败，${runs.length - successful - failed} 次为其他状态`
+    } else out.detail = `最近 ${runs.length} 次构建全部成功`
   } catch (e) {
     out.level = LEVEL.warn
     out.detail = '查不到：' + String(e.message || e).slice(0, 120)

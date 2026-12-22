@@ -233,7 +233,7 @@ export const writeOpening = async ({ traffic, comments, newPosts, health, schedu
     if (traffic.pages.length) facts.push(`最多人看的是：${traffic.pages.slice(0, 3).map(p => p.url).join('、')}`)
   } else facts.push(`访问数据没取到（${traffic.why}）`)
   facts.push(comments.ok ? `新评论 ${comments.items.length} 条` : '评论数据没取到')
-  facts.push(newPosts.ok && newPosts.items.length ? `新发了 ${newPosts.items.length} 篇文章` : '今天没发新文章')
+  facts.push(newPosts.ok ? `新发了 ${newPosts.total ?? newPosts.items.length} 篇文章` : '新文章数据没取到')
   if (schedule && schedule.ok && !schedule.empty) {
     const done = schedule.today.filter(t => t.done).length
     if (schedule.today.length) facts.push(`今天排了 ${schedule.today.length} 件事，做完 ${done} 件`)
@@ -243,7 +243,7 @@ export const writeOpening = async ({ traffic, comments, newPosts, health, schedu
   facts.push(bad.length ? `需要留意：${bad.map(c => c.name + '（' + c.detail + '）').join('；')}` : '所有健康检查都正常')
 
   const out = await ask(PERSONA,
-    `下面是过去 24 小时这个博客的真实情况，用两三句话给主人做个开场小结。
+    `下面是这次统计时段内博客的真实情况，用两三句话给主人做个开场小结。
 只说事实和你的判断，不要罗列数字（下面的表格会列）。如果一切平静就直说平静，别硬找话讲。
 如果有需要留意的问题，把它放在最前面。
 如果他今天的任务没做完，或者有过期的，可以软软地催一句，但只催一句，别唠叨。
@@ -253,6 +253,7 @@ export const writeOpening = async ({ traffic, comments, newPosts, health, schedu
 ${facts.join('\n')}${mine ? '\n\n' + mine : ''}`, 400, { label: '小结' })
 
   if (out) return out
+  if (!bad.length && (!traffic.ok || !comments.ok || !newPosts.ok)) return '有些数据没取到，往下翻看详情喵。'
   return bad.length
     ? `[耳朵竖起来] 有 ${bad.length} 项需要你看一眼，往下翻喵。`
     : '[优雅地伸个懒腰] 一切正常，没什么要操心的喵。(=^w^=)'

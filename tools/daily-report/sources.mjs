@@ -219,13 +219,14 @@ export const getComments = async () => {
 export const getNewPosts = async () => {
   try {
     const since = new Date(WINDOW.start).toISOString()
+    // 发下一章时会给上一篇补链接。只取窗口内新加入的路径，避免再点评上一篇。
+    // 草稿从 _draft.md 改名发布时，正式路径也应算新增。
     const out = execFileSync('git', [
-      'log', `--since=${since}`, '--diff-filter=AM', '--name-only', '-z',
+      'log', `--since=${since}`, '--no-renames', '--diff-filter=A', '--name-only', '-z',
       '--pretty=format:', '--', 'source/_posts/'
     ], { encoding: 'utf8' })
     const files = [...new Set(out.split('\0').map(s => s.replace(/^\n+|\n+$/g, '')).filter(f => f.endsWith('.md') && !f.slice('source/_posts/'.length).split('/').some(x => /^[_.]/.test(x))))]
-    // 光看 git 改动不够：一次批量重构会把所有文章都算成「新文章」。
-    // 真正的判据是 front-matter 里的发布日期落在最近两天内。
+    // 给先写好再提交的笔记留两天余量，同时排除批量搬进来的旧文章。
     const DATE_GRACE = 2 * 86400 * 1000
     const { readFileSync, existsSync } = await import('node:fs')
     const posts = files.filter(f => existsSync(f)).map(f => {
@@ -267,7 +268,7 @@ export const getNewPosts = async () => {
 
     // 单次最多点评 3 篇，避免一次批量提交把邮件撑爆、也避免烧太多 token
     const CAP = 3
-    return { ok: true, items: posts.slice(0, CAP), skipped: Math.max(0, posts.length - CAP) }
+    return { ok: true, total: posts.length, items: posts.slice(0, CAP), skipped: Math.max(0, posts.length - CAP) }
   } catch (e) {
     return { ok: false, why: String(e.message || e).slice(0, 220) }
   }

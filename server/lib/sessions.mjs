@@ -183,8 +183,8 @@ export class SessionManager {
     invariant(this.shells.size < this.maxShells, 429, 'TERMINAL_LIMIT', '同时打开的终端已达上限，请先关掉另一个。');
     invariant((await this.runner.health()).ready, 503, 'RUNNER_UNAVAILABLE', '隔离执行环境尚未就绪，请完成后端 Docker 配置。');
     workspace ||= await this.store.resetWorkspace(null, language);
-    invariant(!this.runner.busy.has(workspace.workspaceId) && !this.shells.has(workspace.workspaceId), 409, 'WORKSPACE_BUSY', '这个工作区正在使用，请稍后再试。');
-    this.runner.busy.add(workspace.workspaceId);
+    invariant(!this.shells.has(workspace.workspaceId), 409, 'WORKSPACE_BUSY', '这个工作区正在使用，请稍后再试。');
+    workspace = await this.runner.reserveWorkspace(workspace.workspaceId, language, { latest: true });
     const host = new ShellHost(this, workspace);
     this.shells.set(workspace.workspaceId, host);
     host.starting = host.start(cols, rows);

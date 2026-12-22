@@ -6,6 +6,17 @@ import { ApiError, invariant } from './errors.mjs';
 import { PRIVATE_CONTENT_NAMES, emptyPrivateContent, privateContentName, validatePrivateContent } from './private-content.mjs';
 
 const checksum = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Missing and malformed files allow recovery. An I/O error tells us nothing
+// about the current record and must not trigger a rollback to an older version.
+async function readRecordFile(file) {
+  let bytes, raw;
+  try { bytes = await fs.readFile(file); }
+  catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+  try { raw = JSON.parse(bytes.toString('utf8')); }
+  catch (error) { if (error instanceof SyntaxError) return null; throw error; }
+  if (raw?.format !== 1 || raw.value === undefined || checksum(raw.value) !== raw.checksum) return null;
+  return { bytes, value: raw.value };
+}
 export const emptyState = () => ({ memories: [], goals: [], notes: [], experiences: [], events: [] });
 export function validateData(data) {
   invariant(data && typeof data === 'object' && !Array.isArray(data), 400, 'INVALID_STATE', 'data 必须是对象。');
@@ -67,6 +78,7 @@ export class PrivateStore {
     }
     await fs.mkdir(path.join(this.directory, 'workspaces'), { recursive: true, mode: 0o700 });
     await fs.mkdir(path.join(this.directory, 'jobs'), { recursive: true, mode: 0o700 });
+    this.recovered = false;
     // A random namespace for browser drafts; unrelated to credentials and stable across token rotation.
     const identity = await this.readRecord('identity', null);
     invariant(identity === null || typeof identity === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(identity), 500, 'STORE_CORRUPT', '私有存储身份无效，后端已停止。');
@@ -87,25 +99,21 @@ export class PrivateStore {
   }
   async readRecord(name, fallback) {
     const file = path.join(this.directory, name + '.json');
-    let absent = false, backupAbsent = false;
-    for (const suffix of ['', '.bak']) {
-      try {
-        const raw = JSON.parse(await fs.readFile(file + suffix, 'utf8'));
-        if (raw.format !== 1 || checksum(raw.value) !== raw.checksum) throw new Error('checksum');
-        if (suffix) { this.recovered = true; await atomicWrite(file, JSON.stringify(raw)); }
-        return raw.value;
-      } catch (error) { if (!suffix) absent = error.code === 'ENOENT'; else backupAbsent = error.code === 'ENOENT'; }
-    }
-    if (absent && backupAbsent) return fallback;
-    throw new ApiError(500, 'STORE_CORRUPT', '私有数据及备份均无法读取；为避免覆盖，后端已停止。');
+    const primary = await readRecordFile(file);
+    if (primary) return primary.value;
+    const backup = await readRecordFile(file + '.bak');
+    if (primary === undefined && backup === undefined) return fallback;
+    if (!backup) throw new ApiError(500, 'STORE_CORRUPT', '私有数据及备份均无法读取；为避免覆盖，后端已停止。');
+    await atomicWrite(file, backup.bytes);
+    this.recovered = true;
+    return backup.value;
   }
   async writeRecord(name, value) {
     const file = path.join(this.directory, name + '.json');
     const raw = JSON.stringify({ format: 1, value, checksum: checksum(value) });
-    try {
-      const previous = await fs.readFile(file);
-      await atomicWrite(file + '.bak', previous);
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const previous = await readRecordFile(file);
+    invariant(previous !== null, 500, 'STORE_CORRUPT', '现有记录校验失败，已停止写入并保留原备份。');
+    if (previous) await atomicWrite(file + '.bak', previous.bytes);
     await atomicWrite(file, raw);
   }
   serial(operation) {
@@ -137,10 +145,11 @@ export class PrivateStore {
   }
   putState(revision, data) {
     validateData(data);
+    const captured = structuredClone(data);
     return this.serial(async () => {
       invariant(Number.isSafeInteger(revision) && revision >= 0, 400, 'INVALID_REVISION', '缺少有效的数据版本。');
       invariant(revision === this.state.revision, 409, 'REVISION_CONFLICT', '另一设备已更新数据，请合并后重试。', this.getState());
-      const next = { revision: revision + 1, data: structuredClone(data) };
+      const next = { revision: revision + 1, data: captured };
       await this.writeRecord('state', next); this.state = next;
       return this.getState();
     });
@@ -155,13 +164,14 @@ export class PrivateStore {
   }
   // Background jobs append here instead of rewriting the whole state, so they never need to read it.
   appendEvent(event) {
+    const captured = structuredClone(event);
     return this.serial(async () => {
       const data = structuredClone(this.state.data);
-      data.events = [...(Array.isArray(data.events) ? data.events : []), event].slice(-200);
+      data.events = [...(Array.isArray(data.events) ? data.events : []), captured].slice(-200);
       validateData(data);
       const next = { revision: this.state.revision + 1, data };
       await this.writeRecord('state', next); this.state = next;
-      return structuredClone(event);
+      return structuredClone(captured);
     });
   }
   listWorkspaces() {
@@ -191,7 +201,7 @@ export class PrivateStore {
       if (id) await this.writeRecord('workspaces', next);
       this.workspaces = next;
       if (id) await this.deleteSnapshots(id);
-      return value;
+      return structuredClone(value);
     });
   }
   deleteWorkspace(id) {
@@ -217,17 +227,22 @@ export class PrivateStore {
       invariant(current.revision === workspace.revision, 409, 'WORKSPACE_CONFLICT', '工作区已被更新。', { workspaceRevision: current.revision });
       const value = { ...current, revision: current.revision + 1, updatedAt: new Date().toISOString() };
       await atomicWrite(this.snapshotPath(value), snapshot);
-      invariant(!signal?.aborted, 499, 'RUN_CANCELLED', '本次执行已取消。');
+      if (signal?.aborted) {
+        // The metadata still references the previous snapshot. Only this queued
+        // operation owns the next revision, so its unpublished file can go.
+        await fs.rm(this.snapshotPath(value), { force: true });
+        throw new ApiError(499, 'RUN_CANCELLED', '本次执行已取消。');
+      }
       const next = structuredClone(this.workspaces); next.items[value.workspaceId] = value;
       await this.writeRecord('workspaces', next); this.workspaces = next;
       // Keep one prior snapshot for metadata backup recovery.
       if (current.revision > 1) await fs.rm(this.snapshotPath({ ...current, revision: current.revision - 1 }), { force: true });
-      return value;
+      return structuredClone(value);
     });
   }
   saveRun(run) {
+    const saved = structuredClone(run);
     return this.serial(async () => {
-      const saved = structuredClone(run);
       for (const result of [saved, ...(saved.tests || [])]) {
         for (const key of ['stdout', 'stderr']) if (typeof result[key] === 'string' && result[key].length > 16384) {
           result[key] = result[key].slice(0, 16384); saved.historyOutputTruncated = true;

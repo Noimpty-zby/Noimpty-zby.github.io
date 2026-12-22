@@ -1,5 +1,6 @@
-from pathlib import Path
 import sys
+from pathlib import Path
+
 try:
     root = Path('/sys/fs/cgroup')
     memory = int((root / 'memory.max').read_text().strip())

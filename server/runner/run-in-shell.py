@@ -14,11 +14,11 @@ supervisor exit 0, so the API only trusts the line together with exit code 0.
 import argparse
 import ctypes
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def stop_children(child):

@@ -108,6 +108,18 @@ export class DockerRunner {
     this.active.set(runId, name);
     return { runId, name };
   }
+  // Join the same queue as reset/delete/commit. A workspace chosen before a
+  // health probe may have changed or disappeared while the probe was running.
+  reserveWorkspace(id, language, { revision, latest = false }) {
+    return this.store.serial(() => {
+      const workspace = this.store.getWorkspace(id);
+      invariant(workspace.language === language, 400, 'WORKSPACE_LANGUAGE', '工作区语言不匹配。');
+      invariant(!this.busy.has(id), 409, 'WORKSPACE_BUSY', '工作区正在执行。');
+      invariant(latest || revision === workspace.revision, 409, 'WORKSPACE_CONFLICT', '工作区已被另一设备修改，请刷新。', { workspaceRevision: workspace.revision });
+      this.busy.add(id);
+      return workspace;
+    });
+  }
   async run(request, { signal } = {}) {
     const notCancelled = () => invariant(!signal?.aborted && !this.closing, 499, 'RUN_CANCELLED', '本次执行已取消。');
     notCancelled();
@@ -129,11 +141,10 @@ export class DockerRunner {
       // Syntax checks only need submitted source. Older pages also send a workspace ID;
       // ignore it here so a live shell (or a stale revision) cannot block a pure check.
       if (['git', 'linux', 'mysql'].includes(request.language) && request.mode === 'run') {
-        workspace = request.workspaceId ? this.store.getWorkspace(request.workspaceId) : await this.store.resetWorkspace(null, request.language);
-        invariant(workspace.language === request.language, 400, 'WORKSPACE_LANGUAGE', '工作区语言不匹配。');
-        invariant(!this.busy.has(workspace.workspaceId), 409, 'WORKSPACE_BUSY', '工作区正在执行。');
-        invariant(!request.workspaceId || request.workspaceRevision === workspace.revision, 409, 'WORKSPACE_CONFLICT', '工作区已被另一设备修改，请刷新。', { workspaceRevision: workspace.revision });
-        this.busy.add(workspace.workspaceId); ownsWorkspace = true;
+        const id = request.workspaceId || (await this.store.resetWorkspace(null, request.language)).workspaceId;
+        workspace = await this.reserveWorkspace(id, request.language, { revision: request.workspaceId ? request.workspaceRevision : 0 });
+        ownsWorkspace = true;
+        notCancelled();
       }
       directory = path.join(this.store.directory, 'jobs', runId);
       await fs.mkdir(directory, { mode: 0o755 }); await fs.chmod(directory, 0o755);
@@ -143,12 +154,12 @@ export class DockerRunner {
         await fs.copyFile(this.store.snapshotPath(workspace), path.join(directory, 'workspace.snapshot'));
         await fs.chmod(path.join(directory, 'workspace.snapshot'), 0o444);
       }
+      notCancelled();
       const createArgs = this.containerArgs(name, directory);
       containerCreated = true; this.containers.add(name);
       const created = await this.cli(createArgs, { timeout: 10000 });
       notCancelled();
       invariant(created.code === 0, 503, 'RUNNER_CREATE_FAILED', '隔离容器创建失败，请检查后端运行环境。');
-      containerCreated = true;
       invariant((await this.cli(['start', name], { timeout: 10000 })).code === 0, 503, 'RUNNER_START_FAILED', '隔离容器启动失败。');
       const exec = async (args, input, timeout = 5000, limit = LIMIT) => {
         notCancelled();

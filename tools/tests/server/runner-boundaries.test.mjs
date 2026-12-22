@@ -200,6 +200,27 @@ test('a workspace commit cancelled while queued never writes a snapshot or advan
   assert.deepEqual(await fs.readdir(path.join(store.directory,'workspaces')),[])
 })
 
+test('a queued script cannot take a workspace while its deletion is being persisted',async t=>{
+  const store=await fixture(t),docker=mockDocker(),writing=deferred(),release=deferred(),scheduled=deferred()
+  const workspace=await store.resetWorkspace(null,'linux')
+  const runner=new DockerRunner(store,{execute:docker.execute})
+  const write=store.writeRecord.bind(store),slot=runner.slot.bind(runner)
+  store.writeRecord=async(...args)=>{writing.resolve();await release.promise;return write(...args)}
+  runner.slot=async(...args)=>{const value=await slot(...args);scheduled.resolve();return value}
+  const deleting=store.deleteWorkspace(workspace.workspaceId)
+  await writing.promise
+  const request=validateRun({language:'linux',code:'true',workspaceId:workspace.workspaceId,workspaceRevision:0})
+  const rejected=assert.rejects(runner.run(request),{code:'WORKSPACE_NOT_FOUND'})
+  try{
+    await scheduled.promise
+    await new Promise(resolve=>setImmediate(resolve))
+  }finally{release.resolve();await deleting;await rejected}
+  assert.equal(runner.busy.size,0)
+  assert.equal(runner.active.size,0)
+  assert.equal(docker.calls.some(call=>call.args[0]==='create'),false)
+  assert.deepEqual(await fs.readdir(path.join(store.directory,'jobs')),[])
+})
+
 test('cancelling during a late case start never launches the learner program after that start resolves',{timeout:5000},async t=>{
   const store=await fixture(t),starting=deferred(),release=deferred(),controller=new AbortController()
   const docker=mockDocker(async args=>{

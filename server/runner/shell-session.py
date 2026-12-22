@@ -15,7 +15,6 @@ import errno
 import fcntl
 import json
 import os
-from pathlib import Path
 import pty
 import select
 import shlex
@@ -27,6 +26,7 @@ import sys
 import tempfile
 import termios
 import time
+from pathlib import Path
 
 STATE_NAME = '.nanaly-shell-session.json'
 MAX_STATE = 1024 * 1024
@@ -238,7 +238,7 @@ def run(workspace, temporary, script):
         paths['restore'].write_text(state['shell'], encoding='utf-8')
         wrapper = job / 'run.sh'
         wrapper.write_text(fill(SCRIPT_WRAPPER, {**paths, 'script': script}, legacy=legacy), encoding='utf-8')
-        completed = subprocess.run(['/bin/bash', '--noprofile', '--norc', str(wrapper)], cwd=cwd)
+        completed = subprocess.run(['/bin/bash', '--noprofile', '--norc', str(wrapper)], cwd=cwd, check=False)
         conclude(paths, temporary, cwd, state.get('history', ''), warnings)
         return completed.returncode if completed.returncode >= 0 else 128 - completed.returncode
 

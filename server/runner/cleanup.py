@@ -1,6 +1,9 @@
 # Stop leftovers before snapshotting. Repeat to catch children forked during a scan.
-import os, signal, sys
+import os
+import signal
+import sys
 from pathlib import Path
+
 for attempt in range(32):
     found = False
     for proc in Path('/proc').iterdir():

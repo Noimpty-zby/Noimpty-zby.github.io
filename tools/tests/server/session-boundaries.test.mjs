@@ -67,6 +67,34 @@ test('simultaneous pages opening the same workspace share its starting shell', a
   assert.equal(api.peak, 1);
 });
 
+test('a shell starting across a workspace commit restores the latest revision', async t => {
+  const entered = deferred(), release = deferred();
+  const api = await fixture(t, { hook: async args => { if (args[0] === 'info') { entered.resolve(); await release.promise; } } });
+  const workspace = await api.store.resetWorkspace(null, 'linux');
+  const opening = api.sessions.shell({ language: 'linux', workspaceId: workspace.workspaceId });
+  await entered.promise;
+  try { await api.store.commitWorkspace(workspace, Buffer.from('latest snapshot')); }
+  finally { release.resolve(); }
+  const session = await opening;
+  assert.equal(session.host.workspace.revision, 1);
+  assert.equal(await fs.readFile(path.join(session.host.directory, 'workspace.snapshot'), 'utf8'), 'latest snapshot');
+  assert.equal((await session.hangup()).workspaceRevision, 2);
+});
+
+test('a workspace deleted during a shell health probe never starts a detached container', async t => {
+  const entered = deferred(), release = deferred();
+  const api = await fixture(t, { hook: async args => { if (args[0] === 'info') { entered.resolve(); await release.promise; } } });
+  const workspace = await api.store.resetWorkspace(null, 'linux');
+  const opening = api.sessions.shell({ language: 'linux', workspaceId: workspace.workspaceId });
+  await entered.promise;
+  try { await api.store.deleteWorkspace(workspace.workspaceId); }
+  finally { release.resolve(); }
+  await assert.rejects(opening, { code: 'WORKSPACE_NOT_FOUND' });
+  assert.equal(api.peak, 0);
+  assert.equal(api.runner.busy.size, 0);
+  assert.deepEqual(api.store.listWorkspaces(), []);
+});
+
 test('repeated Run waits for a starting task to finish cleanup before replacing it', async t => {
   const api = await fixture(t, { maxTasks: 1 });
   const sessions = await Promise.all(Array.from({ length: 3 }, () => api.sessions.task({ language: 'python', code: 'input()' })));

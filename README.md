@@ -77,7 +77,7 @@ npm run check
 | `npm run voicecheck` | 真实语音服务检查，需要凭据且可能计费 |
 | `npm run svgcheck -- <文件…>` | 配图文字边界估算，仍需检查实际渲染 |
 
-最新审查、回归结果与未验范围见 [2026-11-07 例行维护](docs/maintenance/2026-11-07-maintenance-audit.md)；上一轮见 [2026-10-21 每周维护审查](docs/maintenance/2026-10-21-maintenance-audit.md)，再往前是 [2026-10-03 每周维护审查](docs/maintenance/2026-10-03-maintenance-audit.md)，此前发布记录见 [收尾验收](docs/maintenance/2026-09-28-release-check.md)。
+本轮修复、备份恢复演练与验收结果见 [2026-12-22 博客与共享主机维护](docs/maintenance/2026-12-22-maintenance-audit.md)。此前记录可查阅 [2026-11-07 例行维护](docs/maintenance/2026-11-07-maintenance-audit.md)及[维护归档](docs/maintenance/)。
 
 ## 前后端部署
 

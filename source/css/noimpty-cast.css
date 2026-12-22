@@ -4,7 +4,7 @@
 #article-container .noimpty-cast { margin: 1.4em 0; }
 #article-container .noimpty-cast__player { overflow: hidden; border: 1px solid #ecdde8; border-radius: 10px; background: #fffdf9; }
 #article-container .noimpty-cast__fallback { margin: 0; padding: 1.2em; color: #7e6c82; font-size: .9em; text-align: center; }
-#article-container .noimpty-cast figcaption { margin-top: .5em; color: #8a7c8d; font-size: .88em; text-align: center; }
+#article-container .noimpty-cast figcaption { margin-top: .5em; color: var(--muted, #4c5058); font-size: .88em; text-align: center; }
 
 /* 播放器自己的样式表是后加载的，选择器要带上 #article-container 才压得住它的默认配色。 */
 #article-container .asciinema-player-theme-noimpty {

@@ -475,7 +475,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(FComponentHitSignature,
 
 ### `Hit` vs `Overlap` 的选择
 
-| | `OnComponentHit` | `OnComponentBeginOverlap` |
+| 比较项 | `OnComponentHit` | `OnComponentBeginOverlap` |
 |---|---|---|
 | 需要的碰撞响应 | **Block** | **Overlap** |
 | 移动是否停止 | 是 | 否 |
@@ -1011,7 +1011,7 @@ void Tick(float DeltaTime)
 
 这种「用计时器对齐动画」的做法有明显的局限性，Tom Looman 在后面的章节中会用 **Anim Notify（动画通知）** 来替换它：
 
-| | 计时器方案 | Anim Notify 方案 |
+| 比较项 | 计时器方案 | Anim Notify 方案 |
 |---|---|---|
 | 时间点写在哪 | C++ 常量 | **蒙太奇资产内部的标记** |
 | 改动画节奏 | 要改代码重编译 | 动画师拖动标记即可 |
@@ -1439,7 +1439,7 @@ ARogueProjectileMagic::OnActorHit(五参数, UFUNCTION 必须)
 
 # 遗留待办
 
-### ① 爆炸位置改用 `Hit.ImpactPoint`
+## ① 爆炸位置改用 `Hit.ImpactPoint`
 
 目前的代码是这样的：
 
@@ -1462,7 +1462,7 @@ FRotator ImpactRotation = Hit.ImpactNormal.Rotation();
 UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionEffect, Hit.ImpactPoint, ImpactRotation);
 ```
 
-### ② 瞄准偏移
+## ② 瞄准偏移
 
 **问题在于**，生成点在**手上**（角色的右前方），而飞行方向是**摄像机的朝向**。这是两条平行但不重合的射线，所以法球永远打不到准心正对着的那个点。近处不太明显，但打远处的目标时，就会发现「明明瞄准了，却打偏了」。
 
@@ -1473,11 +1473,11 @@ UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionEffect, Hit.Impact
 3. 用 `UKismetMathLibrary::FindLookAtRotation(SpawnLocation, TargetPoint)` 反算出"从枪口指向该点"的旋转
 4. 用这个旋转作为 `SpawnRotation`
 
-### ③ 用 Anim Notify 替代硬编码计时器
+## ③ 用 Anim Notify 替代硬编码计时器
 
 `0.2f` 是对照动画测量出来的魔法数字，一旦更换蒙太奇，就需要重新调整，而且它不会随着 PlayRate 的变化而变化。后面会改用动画通知，把时间点直接放进资产里。
 
-### ④ 自伤问题回到碰撞通道层面解决
+## ④ 自伤问题回到碰撞通道层面解决
 
 现在是依靠两条 `IgnoreActorWhenMoving` 从两个方向分别堵住漏洞（见 3.5 和 5.5），虽然能用，但只是在打补丁。每发射一个法球，都要往列表里加一条记录，销毁之后又会留下失效的条目，射速很高时，列表在短时间内就会膨胀。
 

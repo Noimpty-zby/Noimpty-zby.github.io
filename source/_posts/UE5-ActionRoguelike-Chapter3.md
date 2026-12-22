@@ -104,7 +104,7 @@ private_section: 课外
 
 第二章里用 `CreateDefaultSubobject` 创建出来的组件，全都是 `USceneComponent` 的子类（比如 `SphereComponent`、`NiagaraComponent` 和 `AudioComponent`）。而这一节的交互组件，继承的是更基础的 `UActorComponent`。
 
-| | `UActorComponent` | `USceneComponent` |
+| 比较项 | `UActorComponent` | `USceneComponent` |
 |---|---|---|
 | 有 Transform | ✗ | ✓ |
 | 能挂进组件树 | ✗ | ✓ |
@@ -502,7 +502,7 @@ return Current + FMath::Clamp(Dist, -Step, Step);            // 否则前进一�
 
 这是本节最值得记住的一个细节，因为**插值函数的选择和退出条件是相互关联的**。
 
-| | `FInterpConstantTo` | `FInterpTo` |
+| 比较项 | `FInterpConstantTo` | `FInterpTo` |
 |---|---|---|
 | 数学形式 | 每帧走固定步长 | `Current + (Target-Current) * Clamp(DT*Speed, 0, 1)` |
 | 曲线 | 匀速直线 | 指数缓出（先快后慢） |
@@ -1014,7 +1014,7 @@ PublicIncludePaths.Add("ActionRoguelike");
 
 Tom 让它们使用同一个名字，是为了方便，但它们其实是两个不同层面的东西：
 
-| | 检测通道 `Interaction` | 碰撞预设 `Interaction` |
+| 比较项 | 检测通道 `Interaction` | 碰撞预设 `Interaction` |
 |---|---|---|
 | 是什么 | 在碰撞响应矩阵里新增一**列** | 一个命名的配置包，一次性填好某个物体的一整**行** |
 | 在哪配 | 项目设置 → 碰撞 → Trace Channels | 项目设置 → 碰撞 → Preset |
@@ -1028,7 +1028,7 @@ Tom 让它们使用同一个名字，是为了方便，但它们其实是两个�
 
 因为新通道的默认响应是「忽略」，所以世界上所有已经存在的物体，比如木桶、墙壁、地板和玩家的胶囊体，都会自动对这个通道视而不见，**一个都不需要修改**。
 
-| | `ECC_Visibility` 通道 | `Interaction` 通道 |
+| 比较项 | `ECC_Visibility` 通道 | `Interaction` 通道 |
 |---|---|---|
 | 木桶 / 墙 / 地板 | 阻挡 | **忽略**（新通道默认值） |
 | 玩家胶囊体 | 阻挡 | **忽略** |
@@ -1039,7 +1039,7 @@ Tom 让它们使用同一个名字，是为了方便，但它们其实是两个�
 
 对比一下第二节使用 `ECC_Visibility` 的时候，那个通道的含义是「能不能被看见」，所有的静态网格体默认都会阻挡它，所以球体查询会捞回来一大堆无关的东西。
 
-| | 黑名单（`ECC_Visibility`） | 白名单（`Interaction`） |
+| 比较项 | 黑名单（`ECC_Visibility`） | 白名单（`Interaction`） |
 |---|---|---|
 | 默认状态 | 大家都参与 | 大家都不参与 |
 | 要做的工作 | **逐个排除**不想要的 | 只标记想要的 |
@@ -1052,7 +1052,7 @@ Tom 让它们使用同一个名字，是为了方便，但它们其实是两个�
 
 这个决策和第二章整理的碰撞三层模型是联系在一起的：
 
-| | 对象类型（Object Type） | 检测通道（Trace Channel） |
+| 比较项 | 对象类型（Object Type） | 检测通道（Trace Channel） |
 |---|---|---|
 | 回答的问题 | 我**是**什么 | 这次查询**为了什么** |
 | 每个组件有几个 | **只能有一个** | 对每一个通道都有一条响应 |

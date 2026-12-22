@@ -171,11 +171,11 @@ markdown:
   plugins:
     - '@renbaoshuo/markdown-it-katex'
     # 任务列表 - [x] / - [ ]：marked 原生支持，markdown-it 需要插件补上。
-    # UE5 系列文章末尾的「完成检查清单」依赖它，共 233 个复选框。
+    # 保持只读，用每项原有的文字给复选框提供可访问名称。
     - name: 'markdown-it-task-lists'
       options:
         enabled: false
-        label: false
+        label: true
   # 还原 marked 原本的标题锚点：<a class="headerlink" href="#xxx"></a>
   # 主题的目录（Hexo 的 toc 助手）和目录高亮都依赖它
   anchors:

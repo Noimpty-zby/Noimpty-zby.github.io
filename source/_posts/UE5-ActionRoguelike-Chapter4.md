@@ -107,7 +107,7 @@ TObjectPtr<UNiagaraSystem> TreasureBurstEffect;
 
 判断一个组件应该建在哪里，标准只有一条，那就是 **C++ 代码里需不需要有一个指向它的指针**。
 
-| | 建在 C++ | 建在蓝图 |
+| 比较项 | 建在 C++ | 建在蓝图 |
 |---|---|---|
 | 判断依据 | 有代码要操作它 | 纯表现，代码不碰 |
 | 建立方式 | `CreateDefaultSubobject` + `UPROPERTY` | 编辑器里点"添加" |

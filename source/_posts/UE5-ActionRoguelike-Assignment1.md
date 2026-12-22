@@ -514,7 +514,7 @@ Rider 和 UE 的类模板默认生成的是 `bCanEverTick = true`，这是一个
 
 需要注意区分两种 Tick：
 
-| | 位置 | 本例中 |
+| Tick 层级 | 位置 | 本例中 |
 | --- | --- | --- |
 | Actor 级 Tick | `PrimaryActorTick.bCanEverTick` | 关掉 |
 | 组件级 Tick | 蓝图组件详情面板的"启用 Tick 并开始" | **保持开启**，静态网格组件需要它来同步物理模拟的位置 |
@@ -1273,7 +1273,7 @@ AExplodingBarrel::Explode()
 
 # 遗留待办
 
-### ① 爆炸位置改用 `Hit.ImpactPoint`
+## ① 爆炸位置改用 `Hit.ImpactPoint`
 
 目前爆炸总是从桶的**中心**发生。
 
@@ -1304,11 +1304,11 @@ if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 | 碰撞产生的爆炸 | `Hit.ImpactPoint` | 位置由物理查询决定 |
 | 静态物体自身的效果 | `GetActorLocation()` | 位置就是自己 |
 
-### ② `bExploded` 改名为 `bIsFused`
+## ② `bExploded` 改名为 `bIsFused`
 
 变量名应该描述它实际承载的状态（引信已点燃），而不是最终结果（已爆炸）。
 
-### ③ 爆炸后的视觉痕迹
+## ③ 爆炸后的视觉痕迹
 
 现在爆炸之后，桶仍然是一个完好的橙色油桶，只是周围的东西飞走了。可以考虑下面两种做法：
 
@@ -1317,13 +1317,13 @@ if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 
 这比直接调用 `Destroy()` 更有说服力。
 
-### ④ 连锁引爆
+## ④ 连锁引爆
 
 爆炸时使用 `UGameplayStatics::ApplyRadialDamage` 对周围造成伤害，附近的桶收到伤害之后，会各自点燃引信。
 
 这个练习的价值在于，**它要求把伤害系统的两端都写一遍**，桶既是接收方（`TakeDamage`），又变成了施加方（`ApplyRadialDamage`）。同时还要处理「不要伤害自己」的问题，这和第二章的自伤问题属于同一类。
 
-### ⑤ 拆除引信
+## ⑤ 拆除引信
 
 现在 `FuseTimerHandle` 被保存成了成员变量，但从来没有被使用过。可以加上一个「引信燃烧期间，再受到某种伤害就会熄灭」的机制，用 `GetWorldTimerManager().ClearTimer(FuseTimerHandle)` 来取消定时器。
 

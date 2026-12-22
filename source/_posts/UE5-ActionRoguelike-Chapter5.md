@@ -840,7 +840,7 @@ TObjectPtr<UAnimMontage> DeathMontage;
 
 编辑器可见性说明符其实可以排成一个 2×3 的矩阵：
 
-|  | 蓝图类默认值面板 | 关卡中放置的实例 |
+| 属性说明符 | 蓝图类默认值面板 | 关卡中放置的实例 |
 |---|---|---|
 | `EditDefaultsOnly` | **可改** | 不显示 |
 | `EditInstanceOnly` | 不显示 | **可改** |
@@ -873,7 +873,7 @@ float MaxHealth = GetClass()->GetDefaultObject<URogueActionSystemComponent>()->A
 
 **有意思的是，蓝图那边的写法反而是对的。** 控件里的 `Get Class` 是对**组件实例**调用的，所以拿到的是真实的运行时类。
 
-| | 拿到的类 | 蓝图子类改了默认值 |
+| 调用方式 | 拿到的类 | 蓝图子类改了默认值 |
 |---|---|---|
 | C++ `GetDefault<T>()` | 编译期写死的 `T` | ❌ 读不到 |
 | C++ `GetClass()->GetDefaultObject<T>()` | 实例的运行时类 | ✅ 读得到 |

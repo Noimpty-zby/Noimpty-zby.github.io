@@ -423,7 +423,7 @@ SphereComponent = CreateDefaultSubobject<USphereComponent>(TEXT("SphereComp"));
 
 作业一的爆炸桶也使用了 `URadialForceComponent`，但两者的配置正好是镜像的：
 
-| | 爆炸桶 | 黑洞 |
+| 比较项 | 爆炸桶 | 黑洞 |
 | --- | --- | --- |
 | 力的类型 | 冲量（一次性 `FireImpulse`） | 力（持续，每帧施加） |
 | 强度符号 | 正（推开） | 负（吸引） |
@@ -629,7 +629,7 @@ bool TeleportTo(const FVector& DestLocation, const FRotator& DestRotation,
 
 它和 `Owner` 的区别值得牢记：
 
-| | `AActor::GetOwner()` | `AActor::GetInstigator()` |
+| 比较项 | `AActor::GetOwner()` | `AActor::GetInstigator()` |
 | --- | --- | --- |
 | 回答的问题 | 谁负责我 | 谁的行为造成了我 |
 | 返回类型 | `AActor*` | `APawn*` |
@@ -1326,51 +1326,51 @@ void URogueInteractionComponent::Interact()
 
 # 遗留待办
 
-### ① 组件的 `UPROPERTY` 改成 `VisibleAnywhere`
+## ① 组件的 `UPROPERTY` 改成 `VisibleAnywhere`
 
 现在基类的四个组件和黑洞的 `RadialForceComponent` 使用的都是 `EditDefaultsOnly`。标准的写法是 `VisibleAnywhere`，因为组件指针本身不应该被替换，需要编辑的是组件**内部**的属性。
 
 作业一的第 6 个坑就是这一条，这次又退回去了。**这说明作业一只记住了「改成什么」，却没有理解「为什么」。**
 
-### ② `TEXT("RadiaForceComp")` 拼写
+## ② `TEXT("RadiaForceComp")` 拼写
 
 少了一个 `l`。如果现在修改，就会丢掉 `BP_BlackHole` 里对 RadialForce 的所有覆盖值，所以修改之后需要重新配置一遍数值。
 
-### ③ 把 `Explode()` 提到基类做成 `BlueprintNativeEvent`
+## ③ 把 `Explode()` 提到基类做成 `BlueprintNativeEvent`
 
 现在三个弹丸的「爆炸」逻辑各写各的，传送弹的 `Explode()` 既不是 `virtual`，也不是 `BlueprintNativeEvent`，基类和蓝图都无法触及它。
 
 把它提到基类之后，由基类提供默认的实现（播放特效并调用 `Destroy`），子类各自覆盖，蓝图这一侧也能修改表现，不需要再回来改动 C++。第四章刚学过的内容在这里就能派上用场。
 
-### ④ 传送弹的幂等保护做彻底
+## ④ 传送弹的幂等保护做彻底
 
 `ClearTimer` 挡不住同一帧里触发两次 `Hit` 的情况。可以加上一个 `bool bExploded` 守卫，或者在 `Explode()` 的开头调用 `SetActorEnableCollision(false)`。
 
 可以参照作业一爆炸桶的 `bExploded` 模式。
 
-### ⑤ 传送落点补胶囊半高
+## ⑤ 传送落点补胶囊半高
 
 角色胶囊体的半高是 88，而弹丸的中心离地面可能只有几十个单位。打开检查之后，`TeleportTo` 会自己往上寻找空位，但如果给它一个合理的起点，成功率会高很多。
 
-### ⑥ `bDrawDebug` 开关
+## ⑥ `bDrawDebug` 开关
 
 交互组件里的三处 debug 绘制，加上每帧构造的 `FString::Printf`，应该都收进一个 `UPROPERTY(EditAnywhere) bool bDrawDebug` 开关里。否则弹丸满天飞的时候，屏幕上挂着的白球、红框和点积文字会显得非常杂乱。
 
 更进一步的做法是使用 `TAutoConsoleVariable`，在运行时通过敲命令来切换。
 
-### ⑦ `Interact()` 改名 `PrimaryInteract()`
+## ⑦ `Interact()` 改名 `PrimaryInteract()`
 
 现在这条调用链上有三个同名的 `Interact`，分别是 PlayerController 的输入回调、组件的方法和接口的函数。同一个函数体里会同时出现 `URogueInteractionComponent::Interact` 和 `Execute_Interact`。
 
-### ⑧ 交互接口加 `InstigatorPawn` 参数
+## ⑧ 交互接口加 `InstigatorPawn` 参数
 
 修改接口的签名会连带修改所有的实现类和调用点。课程后面讲到 Action 系统时自然会需要它，到那时再一起修改。
 
-### ⑨ 交互评分加距离权重
+## ⑨ 交互评分加距离权重
 
 现在只看角度，不看距离，远处正对着的物体会胜过近处稍微偏一点的物体。这属于手感上的优化，并不是 bug，做的时候需要处理「角度和距离怎样加权」的调参问题。
 
-### ⑩ 用 `BindAction` 传参的另一条路
+## ⑩ 用 `BindAction` 传参的另一条路
 
 作业提示给出了两条路，这里走的是 `FTimerDelegate`。另一条路是在 `BindAction` 时就把弹丸类作为额外的参数传进来，这样连三个只有一行的入口函数都可以省掉。值得尝试一次，做个对比。
 

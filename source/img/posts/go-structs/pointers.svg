@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="420" viewBox="0 0 600 420" role="img" aria-labelledby="title desc">
+  <title id="title">两个指针变量指向同一个 name</title>
+  <desc id="desc">main 里的 namePointer 位于 B，printPointer 的同名形参位于 C。它们各自存着 A，沿任一指针都能读到 A 处的字符串 bill。</desc>
+  <rect width="600" height="420" rx="18" fill="#faf5ea"/>
+  <g fill="#e1f0e8" stroke="#579086" stroke-width="2">
+    <rect x="24" y="63" width="258" height="142" rx="13"/>
+    <rect x="318" y="63" width="258" height="142" rx="13"/>
+    <path d="M24 151H282 M318 151H576"/>
+  </g>
+  <g fill="none" stroke="#347165" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M153 205v33q0 12 12 12h59q12 0 12 12v24m-9-10 9 10 9-10"/>
+    <path d="M447 205v33q0 12-12 12h-59q-12 0-12 12v24m-9-10 9 10 9-10"/>
+  </g>
+  <rect x="152" y="294" width="296" height="106" rx="13" fill="#fbeed7" stroke="#bb8555" stroke-width="2"/>
+  <g font-family="sans-serif" font-size="24" text-anchor="middle" fill="#302d28">
+    <g font-weight="bold" font-family="monospace" font-size="26">
+      <text x="153" y="43" text-anchor="middle">main</text>
+      <text x="447" y="43" text-anchor="middle">printPointer</text>
+      <text x="153" y="102" text-anchor="middle">namePointer</text>
+      <text x="447" y="102" text-anchor="middle">namePointer</text>
+      <text x="300" y="377" text-anchor="middle" font-size="31">"bill"</text>
+    </g>
+    <text x="153" y="134" text-anchor="middle" fill="#255f55">地址 B</text>
+    <text x="447" y="134" text-anchor="middle" fill="#255f55">地址 C</text>
+    <g font-weight="bold" fill="#255f55">
+      <text x="153" y="187" text-anchor="middle">保存的值 A</text>
+      <text x="447" y="187" text-anchor="middle">保存的值 A</text>
+    </g>
+    <text x="300" y="331" text-anchor="middle" fill="#884922" font-weight="bold">name · 地址 A</text>
+  </g>
+</svg>

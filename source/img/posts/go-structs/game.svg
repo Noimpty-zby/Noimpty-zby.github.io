@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="492" viewBox="0 0 600 492" role="img" aria-labelledby="title desc">
+  <title id="title">追加一张牌后，current 和 saved 各自保存了什么</title>
+  <desc id="desc">得分数组是两份，当前为 10 和 9，存档为 7 和 9。两个切片的容量都是 2，起点都在同一数组的下标 0。current.hand 长度为 2，看到 K 和 2，saved.hand 长度为 1，只能直接看到 K。</desc>
+  <rect width="600" height="492" rx="18" fill="#faf5ea"/>
+  <g stroke-width="2">
+    <rect x="23" y="22" width="262" height="235" rx="14" fill="#e1f0e8" stroke="#579086"/>
+    <rect x="315" y="22" width="262" height="235" rx="14" fill="#fbeed7" stroke="#bb8555"/>
+    <path d="M23 78h262M23 146h262" stroke="#579086"/>
+    <path d="M315 78h262M315 146h262" stroke="#bb8555"/>
+    <rect x="110" y="353" width="380" height="75" rx="11" fill="#fffdf8" stroke="#81786d"/>
+    <path d="M300 353v75" stroke="#81786d"/>
+  </g>
+  <g stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M154 258v53q0 10 10 10h7q10 0 10 10v13m-9-10 9 10 9-10" stroke="#347165"/>
+    <path d="M446 258v36q0 11-11 11H242q-11 0-11 11v28m-9-10 9 10 9-10" stroke="#99572a"/>
+  </g>
+  <g font-family="monospace" font-size="24" text-anchor="middle" fill="#302d28">
+    <g font-weight="bold" font-size="28">
+      <text x="154" y="60" text-anchor="middle" fill="#255f55">current</text>
+      <text x="446" y="60" text-anchor="middle" fill="#884922">saved</text>
+    </g>
+    <text x="154" y="120" text-anchor="middle">scores [10 9]</text>
+    <text x="446" y="120" text-anchor="middle">scores [7 9]</text>
+    <text x="154" y="185" text-anchor="middle">hand</text>
+    <text x="446" y="185" text-anchor="middle">hand</text>
+    <text x="154" y="229" text-anchor="middle" font-weight="bold" fill="#255f55">len 2  cap 2</text>
+    <text x="446" y="229" text-anchor="middle" font-weight="bold" fill="#884922">len 1  cap 2</text>
+    <text x="205" y="403" text-anchor="middle" font-size="36" font-weight="bold">"K"</text>
+    <text x="395" y="403" text-anchor="middle" font-size="36" font-weight="bold">"2"</text>
+    <text x="300" y="469" text-anchor="middle" font-family="sans-serif">手牌共用的底层数组</text>
+  </g>
+</svg>

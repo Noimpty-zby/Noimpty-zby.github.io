@@ -437,3 +437,5 @@ func TestShuffle(t *testing.T) {
 再回头看那张黑桃 3。如果还想把桌上的两张牌洗一洗，直接调用 `rest.shuffle()` 就行。黑桃 3 和 4 可能会交换位置，但手里的 A 和 2 不会动。等到再往手里添一张 Joker，因为发牌时已经用 `d[:2:2]` 限制了容量，这一次桌上的两张牌也都能留下来。
 
 进一步阅读可以参考 Go 语言规范里的[方法声明](https://go.dev/ref/spec#Method_declarations)和[切片表达式](https://go.dev/ref/spec#Slice_expressions)、标准库的 [Shuffle 实现](https://go.dev/src/math/rand/v2/rand.go)、[文件读写](https://pkg.go.dev/os#WriteFile)和 [testing 包文档](https://pkg.go.dev/testing)。
+
+[下一章](/2026/12/22/Go-Chapter4-Structs/)给联系人写一个改名的方法。同样用值接收者，`shuffle` 能打乱一副牌，`updateName` 却没能改掉联系人的名字。把手牌和得分一起放进结构体里，还能看到这两种情况同时发生。

@@ -147,11 +147,16 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden && phase !== 'idle') reset() })
 
   /* ---------------- 顶栏 ---------------- */
-  const closeMenus = () => {
+  const closeMenus = (restoreFocus = false) => {
+    const trigger = restoreFocus && (root.classList.contains('nav-open') ? $('.nav-toggle') : $('.nav-more.is-open .nav-more__btn'))
     root.classList.remove('nav-open')
     $$('.nav-more.is-open').forEach(el => el.classList.remove('is-open'))
     $$('.nav-toggle, .nav-more__btn').forEach(el => el.setAttribute('aria-expanded', 'false'))
+    if (trigger) trigger.focus({ preventScroll: true })
   }
+  document.addEventListener('focusin', event => {
+    if (!event.target.closest('.nav, .nav-toggle') && (root.classList.contains('nav-open') || $('.nav-more.is-open'))) closeMenus()
+  })
   document.addEventListener('click', event => {
     const toggle = event.target.closest('.nav-toggle')
     if (toggle) {
@@ -159,6 +164,7 @@
       closeMenus()
       root.classList.toggle('nav-open', open)
       toggle.setAttribute('aria-expanded', String(open))
+      if (open && event.detail === 0) $('.nav > a')?.focus()
       return
     }
     const more = event.target.closest('.nav-more__btn')
@@ -168,9 +174,24 @@
       closeMenus()
       box.classList.toggle('is-open', open)
       more.setAttribute('aria-expanded', String(open))
+      if (open && event.detail === 0) $('a', box)?.focus()
       return
     }
     if (!event.target.closest('.nav-more__panel, .nav')) closeMenus()
+  })
+  document.addEventListener('keydown', event => {
+    if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const box = event.target.closest?.('.nav-more')
+    if (!box || root.classList.contains('nav-open')) return
+    const links = $$('a', box)
+    if (!links.length) return
+    event.preventDefault()
+    box.classList.add('is-open')
+    $('.nav-more__btn', box).setAttribute('aria-expanded', 'true')
+    const current = links.indexOf(event.target)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1
+      : event.key === 'ArrowDown' ? (current + 1) % links.length : current <= 0 ? links.length - 1 : current - 1
+    links[next].focus()
   })
 
   /* ---------------- 搜索 ---------------- */
@@ -180,12 +201,15 @@
   const status = dialog && $('#loading-database', dialog)
   let corpus = null
   let pick = -1
+  let returnFocus = null
 
   const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
-  const mark = (text, words) => {
-    let html = escapeHtml(text)
-    for (const w of words) html = html.replace(new RegExp(escapeHtml(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`)
-    return html
+  const highlighter = words => {
+    // 只匹配原文，避免后面的关键词改写前面插入的 <mark> 或 HTML 实体。
+    const terms = [...words].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const pattern = new RegExp('(' + terms.join('|') + ')', 'i')
+    return text => text.split(pattern).map((part, i) =>
+      i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)).join('')
   }
 
   const render = () => {
@@ -193,7 +217,7 @@
     const q = input.value.trim()
     pick = -1
     if (!q) { results.innerHTML = ''; status.textContent = `共 ${corpus.length} 篇，输入关键词开始搜索`; return }
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+    const words = [...new Set(q.toLowerCase().split(/\s+/))]
     const hits = corpus.map(post => {
       const title = post.title.toLowerCase()
       const text = post.text.toLowerCase()
@@ -203,15 +227,18 @@
       const snippet = (at > 0 ? '…' : '') + post.text.slice(at, at + 90)
       return { post, score, snippet }
     }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 30)
-    results.innerHTML = hits.map(h => `<a href="${escapeHtml(h.post.url)}" role="listitem"><b>${mark(h.post.title, words)}</b><span>${mark(h.snippet, words)}</span></a>`).join('')
+    const mark = hits.length && highlighter(words)
+    results.innerHTML = hits.map(h => `<div role="listitem"><a href="${escapeHtml(h.post.url)}"><b>${mark(h.post.title)}</b><span>${mark(h.snippet)}</span></a></div>`).join('')
+    window.pjax?.refresh?.(results)
     status.textContent = hits.length ? `找到 ${hits.length} 篇` : '没有找到相关的文章'
   }
 
   const openSearch = () => {
-    if (!dialog) return
+    if (!dialog || root.classList.contains('noimpty-private-locked')) return
+    if (dialog.hidden) returnFocus = document.activeElement
     dialog.hidden = false
     root.classList.add('search-open')
-    setTimeout(() => input.focus(), 30)
+    input.focus()
     if (corpus) { render(); return }
     if (!window.NOIMPTY_SEARCH) { status.textContent = '搜索暂时用不了。'; return }
     status.textContent = '正在载入索引…'
@@ -223,19 +250,30 @@
     if (!dialog || dialog.hidden) return
     dialog.hidden = true
     root.classList.remove('search-open')
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
+    returnFocus = null
   }
   if (dialog) {
+    dialog.addEventListener('keydown', event => {
+      if (event.key !== 'Tab' || event.isComposing) return
+      const last = $$('a', results).at(-1) || $('.search-dialog__close', dialog)
+      if (event.shiftKey ? event.target === input : event.target === last) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : input).focus()
+      }
+    })
     input.addEventListener('input', render)
     dialog.addEventListener('click', event => {
       if (event.target === dialog || event.target.closest('.search-dialog__close')) closeSearch()
       if (event.target.closest('#local-search-results a')) closeSearch()
     })
     input.addEventListener('keydown', event => {
+      if (event.isComposing) return
       const links = $$('a', results)
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         if (!links.length) return
-        pick = (pick + (event.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length
+        pick = event.key === 'ArrowDown' ? (pick + 1) % links.length : pick <= 0 ? links.length - 1 : pick - 1
         links.forEach((a, i) => a.classList.toggle('is-active', i === pick))
         links[pick].scrollIntoView({ block: 'nearest' })
       } else if (event.key === 'Enter' && links.length) {
@@ -250,7 +288,8 @@
     openSearch()
   })
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { closeSearch(); closeMenus() }
+    if (event.isComposing) return
+    if (event.key === 'Escape') { closeSearch(); closeMenus(true) }
     const typing = event.target.closest && event.target.closest('input, textarea, select, [contenteditable="true"]')
     if (typing) return
     if ((event.key === 'k' && (event.ctrlKey || event.metaKey)) || event.key === '/') { event.preventDefault(); openSearch() }

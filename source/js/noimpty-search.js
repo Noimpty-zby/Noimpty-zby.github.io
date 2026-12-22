@@ -106,11 +106,12 @@
     if (doc.querySelector?.('parsererror')) throw new Error('SEARCH_BAD_FORMAT')
     return [...doc.querySelectorAll('entry')].map(e => {
       const content = (e.querySelector('content') || {}).textContent || ''
+      const sections = parseSections(content)
       return {
         title: (e.querySelector('title') || {}).textContent || '',
         url: (e.querySelector('url') || {}).textContent || '',
-        text: content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
-        sections: parseSections(content)
+        text: sections.length ? sections.map(s => s.text).join(' ') : content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        sections
       }
     }).filter(p => p.title)
   }

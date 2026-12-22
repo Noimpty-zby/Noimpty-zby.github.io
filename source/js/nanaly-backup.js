@@ -5,9 +5,12 @@
   if (root.NANALY_BACKUP) return
   const FORMAT = 'nanaly-local-backup', JOURNAL = 'nanaly-backup-restore-v1'
   const MAX = 64 * 1024 * 1024, FILE_MAX = 90 * 1024 * 1024, ITERATIONS = 250000
-  const LABELS = {'nanaly-vault-v1':'密钥保险箱','nanaly-config-v1':'模型设置','nanaly-workspace-v1':'聊天、草稿与确认记忆','nanaly-history-v1':'旧版聊天记录','nanaly-memory-v1':'阅读与提问记录','noimpty-schedule-cache-v1':'日程及未同步修改','noimpty-learning-v1':'练习草稿与提交记录','nanaly-agent-url':'后端地址','nanaly.article-tasks.v1':'文章检查任务记录','mao-play-v1':'Mao 纸条收藏与互动记录','nanaly-usage-v1':'模型用量账本'}
+  const LABELS = {'nanaly-vault-v1':'密钥保险箱','nanaly-config-v1':'模型设置','nanaly-workspace-v1':'聊天、草稿与确认记忆','nanaly-history-v1':'旧版聊天记录','nanaly-memory-v1':'阅读与提问记录','noimpty-schedule-cache-v1':'日程及未同步修改','noimpty-learning-v1':'练习草稿与提交记录','noimpty-review-v1':'复习卡进度','nanaly-agent-url':'后端地址','nanaly.article-tasks.v1':'文章检查任务记录','mao-play-v1':'Mao 纸条收藏与互动记录','nanaly-usage-v1':'模型用量账本'}
   const KEYS = Object.keys(LABELS)
-  const DBS = { images: ['nanaly-images-v1','images'], files: ['nanaly-files-v1','files'] }
+  const historyDB = 'noimpty-learning-evidence-v1'
+  const DBS = { images: 'nanaly-images-v1', files: 'nanaly-files-v1', cases: historyDB, explanations: historyDB }
+  const stores = Object.keys(DBS)
+  const limit = kind => DBS[kind] === historyDB ? 5000 : 1000
   const CONFIG = ['baseURL','model','reasonModel','reasonEffort','visionBaseURL','visionModel','proactive']
   const enc = new TextEncoder(), dec = new TextDecoder('utf-8', { fatal: true })
   const fail = message => { throw new Error(message) }
@@ -15,11 +18,27 @@
   const string = (value, limit = 262144) => typeof value === 'string' && value.length <= limit
   const list = (value, limit) => Array.isArray(value) && value.length <= limit
   const id = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,160}$/.test(value)
+  const rowId = (kind,key) => DBS[kind] === historyDB
+    ? typeof key === 'string' && /^[\w:.-]{1,180}$/.test(key) && !['__proto__','constructor','prototype'].includes(key) && !key.startsWith('__nanaly_backup_')
+    : id(key)
   const json = value => JSON.stringify(value)
   const copy = value => JSON.parse(json(value))
   const marker = owner => '__nanaly_backup_'+owner
   const check = (condition, message = '备份记录格式不正确，未导入。') => { if (!condition) fail(message) }
   const exact = (value, allowed) => record(value) && Object.keys(value).every(key => allowed.includes(key))
+  // The normal readers discard unknown fields. A backup preserves original bytes,
+  // so refuse unrecognized data instead of silently including it.
+  const knownFields = (raw,clean) => {
+    if (!raw || typeof raw !== 'object') {
+      check(raw===clean,'学习记录的内容与保存格式不一致，原记录未被修改。')
+      return
+    }
+    check(clean && typeof clean==='object' && Array.isArray(raw)===Array.isArray(clean))
+    for (const [key,value] of Object.entries(raw)) {
+      check(Object.hasOwn(clean,key),'学习记录含有不支持的字段，原记录未被修改。')
+      knownFields(value,clean[key])
+    }
+  }
   const bytes = value => enc.encode(value).byteLength
   const encode64 = buffer => {
     const view = new Uint8Array(buffer); let result = ''
@@ -99,6 +118,10 @@
       }else{
         check(value?.version===undefined||value.version===1);scheduleRecord(value)
       }
+    }else if(key==='noimpty-review-v1'){
+      check(root.NOIMPTY_REVIEW?.validateProgress,'复习进度校验器未加载，请刷新重试。')
+      try { knownFields(value,root.NOIMPTY_REVIEW.validateProgress(value)) }
+      catch (_) { fail('复习卡进度格式无效，原记录未被修改。') }
     }else if(key==='nanaly.article-tasks.v1'){
       check(exact(value,['v','tasks'])&&value.v===1&&list(value.tasks,10))
       check(new Set(value.tasks.map(t=>t?.id)).size===value.tasks.length)
@@ -121,11 +144,26 @@
     check(list(value.images||[],2));for(const p of value.images||[])check(record(p)&&Number.isInteger(p.page)&&p.page>0&&string(p.dataURL,2000000)&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.dataURL))
   }
   const validate = payload => {
-    check(exact(payload,['format','version','createdAt','sourceOrigin','local','images','files'])&&payload.format===FORMAT&&payload.version===1,'不是支持的本机备份版本。')
+    check(exact(payload,['format','version','createdAt','sourceOrigin','local',...stores])&&payload.format===FORMAT&&payload.version===1,'不是支持的本机备份版本。')
     check(Number.isFinite(Date.parse(payload.createdAt))&&string(payload.sourceOrigin,2048));safeURL(payload.sourceOrigin,true)
-    check(record(payload.local)&&list(payload.images,1000)&&list(payload.files,1000));tree({images:payload.images,files:payload.files})
+    // Older v1 files predate both history stores.
+    check(record(payload.local)&&Object.hasOwn(payload,'cases')===Object.hasOwn(payload,'explanations'))
+    tree(Object.fromEntries(stores.map(kind=>[kind,payload[kind]||[]])))
     for(const[k,v]of Object.entries(payload.local))validateLocal(k,v)
-    for(const kind of ['images','files']){payload[kind].forEach(kind==='images'?image:file);check(new Set(payload[kind].map(v=>v.id)).size===payload[kind].length,'附件编号重复。')}
+    for(const kind of stores){
+      if(DBS[kind]===historyDB && !Object.hasOwn(payload,kind))continue
+      const rows=payload[kind]
+      check(list(rows,limit(kind)))
+      for(const row of rows){
+        if(kind==='images')image(row)
+        else if(kind==='files')file(row)
+        else {
+          check(rowId(kind,row?.id)&&root.NOIMPTY_LEARNING_HISTORY?.validateRecord,'学习记录编号无效或校验器未加载。')
+          knownFields(row,root.NOIMPTY_LEARNING_HISTORY.validateRecord(kind,row))
+        }
+      }
+      check(new Set(rows.map(v=>v.id)).size===rows.length,'附件或学习记录编号重复。')
+    }
     check(bytes(json(payload))<=MAX,'本机备份超过64MB，未生成不完整文件。')
     return payload
   }
@@ -136,7 +174,9 @@
     const missing=new Set(),images=new Set(payload.images.map(v=>v.id)),files=new Set(payload.files.map(v=>v.id))
     const scan=value=>{if(!value||typeof value!=='object')return;for(const[k,v]of Object.entries(value)){if(['attachments','draftAttachments'].includes(k)&&Array.isArray(v))v.forEach(r=>{if(!images.has(r.id))missing.add(r.id)});if(['files','draftFiles'].includes(k)&&Array.isArray(v))v.forEach(r=>{if(!files.has(r.id))missing.add(r.id)});if(v&&typeof v==='object')scan(v)}}
     scan(workspace)
-    return {sourceOrigin:payload.sourceOrigin,createdAt:payload.createdAt,keys:Object.keys(payload.local),sessions:workspace?.sessions.length||0,messages:workspace?.sessions.reduce((n,s)=>n+s.messages.length,0)||0,memories:workspace?.memories.length||0,images:payload.images.length,files:payload.files.length,missingAttachments:missing.size,vault:!!payload.local['nanaly-vault-v1'],endpoints:[cfg?.baseURL,cfg?.visionBaseURL,payload.local['nanaly-agent-url']].filter(Boolean)}
+    const review=payload.local['noimpty-review-v1']
+    return {sourceOrigin:payload.sourceOrigin,createdAt:payload.createdAt,keys:Object.keys(payload.local),sessions:workspace?.sessions.length||0,messages:workspace?.sessions.reduce((n,s)=>n+s.messages.length,0)||0,memories:workspace?.memories.length||0,images:payload.images.length,files:payload.files.length,missingAttachments:missing.size,vault:!!payload.local['nanaly-vault-v1'],endpoints:[cfg?.baseURL,cfg?.visionBaseURL,payload.local['nanaly-agent-url']].filter(Boolean),
+      reviewed:review?Object.keys(JSON.parse(review).cards).length:0,cases:payload.cases?.length||0,explanations:payload.explanations?.length||0}
   }
   const empty = (key,raw) => {
     if(raw===null)return true
@@ -155,28 +195,28 @@
   }
   function driver (indexedDB) {
     const open=(kind,write)=>new Promise((resolve,reject)=>{
-      if(!indexedDB)return reject(new Error('浏览器未允许附件存储，不能完整备份或恢复。'))
-      const[name,store]=DBS[kind];let missing=false
+      if(!indexedDB)return reject(new Error('浏览器未允许存储附件和学习记录，不能完整备份或恢复。'))
+      const name=DBS[kind], siblings=stores.filter(k=>DBS[k]===name);let missing=false
       const request=indexedDB.open(name)
-      request.onupgradeneeded=()=>{if(!write){missing=true;request.transaction.abort()}else request.result.createObjectStore(store,{keyPath:'id'})}
-      request.onerror=()=>missing?resolve(null):reject(new Error('无法打开附件存储：'+kind))
-      request.onblocked=()=>reject(new Error('附件存储被其他页面占用，请关闭本站其他标签页。'))
-      request.onsuccess=()=>{const db=request.result;if(db.version!==1||db.objectStoreNames.length!==1||!db.objectStoreNames.contains(store)){db.close();reject(new Error('附件库版本不兼容。'));return}db.onversionchange=()=>db.close();resolve(db)}
+      request.onupgradeneeded=()=>{if(!write){missing=true;request.transaction.abort()}else for(const store of siblings)request.result.createObjectStore(store,{keyPath:'id'})}
+      request.onerror=()=>missing?resolve(null):reject(new Error('无法打开本机数据库 '+kind))
+      request.onblocked=()=>reject(new Error('本机数据库被其他页面占用，请关闭本站其他标签页。'))
+      request.onsuccess=()=>{const db=request.result;if(db.version!==1||db.objectStoreNames.length!==siblings.length||!siblings.every(store=>db.objectStoreNames.contains(store))){db.close();reject(new Error('本机数据库版本不兼容。'));return}db.onversionchange=()=>db.close();resolve(db)}
     })
     return {
       async read(kind){const db=await open(kind,false);if(!db)return [];try{return await new Promise((resolve,reject)=>{
-        const tx=db.transaction(DBS[kind][1],'readonly'),rows=[];let size=0,error,dataCount=0,owners=0
-        const cursor=tx.objectStore(DBS[kind][1]).openCursor()
-        cursor.onsuccess=()=>{const item=cursor.result;if(!item)return;try{size+=bytes(json(item.value));const internal=id(item.value?.backupOwner)&&item.value.id===marker(item.value.backupOwner);if(internal)owners++;else dataCount++;check(size<=MAX&&dataCount<=1000&&owners<=1,'附件存储过大，未省略内容生成备份。');rows.push(item.value);item.continue()}catch(e){error=e;tx.abort()}}
-        tx.oncomplete=()=>resolve(rows);tx.onerror=tx.onabort=()=>reject(error||new Error('附件读取失败。'))
+        const tx=db.transaction(kind,'readonly'),rows=[];let size=0,error,dataCount=0,owners=0
+        const cursor=tx.objectStore(kind).openCursor()
+        cursor.onsuccess=()=>{const item=cursor.result;if(!item)return;try{size+=bytes(json(item.value));const internal=id(item.value?.backupOwner)&&item.value.id===marker(item.value.backupOwner);if(internal)owners++;else dataCount++;check(size<=MAX&&dataCount<=limit(kind)&&owners<=1,'附件或学习记录过大，未省略内容生成备份。');rows.push(item.value);item.continue()}catch(e){error=e;tx.abort()}}
+        tx.oncomplete=()=>resolve(rows);tx.onerror=tx.onabort=()=>reject(error||new Error('附件或学习记录读取失败。'))
       })}finally{db.close()}},
       async insert(kind,rows,owner){if(!rows.length)return;const db=await open(kind,true);try{await new Promise((resolve,reject)=>{
-        const tx=db.transaction(DBS[kind][1],'readwrite'),store=tx.objectStore(DBS[kind][1]);let error
-        const count=store.count();count.onsuccess=()=>{try{check(count.result===0,'附件库刚被其他页面写入，未覆盖。');store.add({id:marker(owner),backupOwner:owner});for(const row of rows)store.add(row)}catch(e){error=e;tx.abort()}}
-        tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(error||new Error('附件写入失败，正在回滚。'))
+        const tx=db.transaction(kind,'readwrite'),store=tx.objectStore(kind);let error
+        const count=store.count();count.onsuccess=()=>{try{check(count.result===0,'附件或学习记录刚被其他页面写入，未覆盖。');store.add({id:marker(owner),backupOwner:owner});for(const row of rows)store.add(row)}catch(e){error=e;tx.abort()}}
+        tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(error||new Error('附件或学习记录写入失败，正在回滚。'))
       })}finally{db.close()}},
       async cleanup(kind,owner,expected=null){const db=await open(kind,false);if(!db)return;try{await new Promise((resolve,reject)=>{
-        const tx=db.transaction(DBS[kind][1],'readwrite'),store=tx.objectStore(DBS[kind][1]);let error
+        const tx=db.transaction(kind,'readwrite'),store=tx.objectStore(kind);let error
         const owned=store.get(marker(owner));owned.onsuccess=()=>{
           if(owned.result?.backupOwner!==owner)return
           const remove=()=>{for(const row of expected||[])store.delete(row.id);store.delete(marker(owner))}
@@ -204,9 +244,11 @@
         if(k==='nanaly-config-v1'){let value;try{value=JSON.parse(v)}catch(_){fail('模型配置损坏，未修改原记录。')}check(record(value));local[k]=json(Object.fromEntries(CONFIG.filter(field=>Object.hasOwn(value,field)).map(field=>[field,value[field]])))}
         else local[k]=v
       }
-      const images=await db.read('images'),files=await db.read('files')
+      const snapshot={}
+      for(const kind of stores)snapshot[kind]=await db.read(kind)
+      for(const kind of stores)check(json(snapshot[kind])===json(await db.read(kind)),'其他标签页改动了附件或学习记录，请关闭它们后重新备份。')
       check(json(readLocal())===json(before),'其他标签页改动了记录，请关闭它们后重新备份。')
-      return validate({format:FORMAT,version:1,createdAt:now(),sourceOrigin:origin,local,images,files})
+      return validate({format:FORMAT,version:1,createdAt:now(),sourceOrigin:origin,local,...snapshot})
     })
     const seal=async(payload,password)=>{
       validate(payload);const salt=crypt.getRandomValues(new Uint8Array(16)),iv=crypt.getRandomValues(new Uint8Array(12))
@@ -226,14 +268,15 @@
     const recovery=async()=>{
       const raw=storage.getItem(JOURNAL);if(!raw)return false
       let journal;try{journal=JSON.parse(raw)}catch(_){fail('恢复日志损坏；为保护记录，未自动清理。')}
-      check(exact(journal,['version','owner','committed','before','after','images','files'])&&journal.version===1&&id(journal.owner)&&typeof journal.committed==='boolean'&&record(journal.before)&&record(journal.after),'恢复日志格式无法识别。')
-      for(const kind of ['images','files'])check(record(journal[kind])&&Object.keys(journal[kind]).length<=1000&&Object.entries(journal[kind]).every(([key,hash])=>id(key)&&string(hash,64)),'恢复日志附件编号无效。')
+      const kinds=journal?.version===1?['images','files']:stores
+      check(exact(journal,['version','owner','committed','before','after',...kinds])&&[1,2].includes(journal.version)&&id(journal.owner)&&typeof journal.committed==='boolean'&&record(journal.before)&&record(journal.after),'恢复日志格式无法识别。')
+      for(const kind of kinds)check(record(journal[kind])&&Object.keys(journal[kind]).length<=limit(kind)&&Object.entries(journal[kind]).every(([key,hash])=>rowId(kind,key)&&string(hash,64)),'恢复日志编号无效。')
       for(const[k,value]of Object.entries(journal.before)){check(KEYS.includes(k)&&(value===null||string(value,8*1024*1024)));check(Object.hasOwn(journal.after,k)&&string(journal.after[k],64))}
       check(Object.keys(journal.after).length===Object.keys(journal.before).length)
-      if(journal.committed){for(const kind of ['files','images'])await db.cleanup(kind,journal.owner);storage.removeItem(JOURNAL);check(!storage.getItem(JOURNAL));return 'completed'}
+      if(journal.committed){for(const kind of [...kinds].reverse())await db.cleanup(kind,journal.owner);storage.removeItem(JOURNAL);check(!storage.getItem(JOURNAL));return 'completed'}
       const approved={}
       for(const[k,value]of Object.entries(journal.before)){const current=storage.getItem(k);approved[k]=current;if(current!==value&&current!==null)check(await digest(current)===journal.after[k],'恢复期间其他页面修改了记录；已停止，保留恢复日志，未覆盖新数据。')}
-      for(const kind of ['files','images']){
+      for(const kind of [...kinds].reverse()){
         const rows=await db.read(kind),owned=rows.some(row=>row.id===marker(journal.owner)&&row.backupOwner===journal.owner)
         if(!owned)continue
         const expected=[]
@@ -250,20 +293,25 @@
     const restore=payload=>exclusive(async()=>{
       payload=copy(validate(payload));check(!storage.getItem(JOURNAL),'请先回滚上次未完成的恢复。')
       const before=readLocal();for(const[k,v]of Object.entries(before))check(empty(k,v),'此浏览器已有'+LABELS[k]+'。当前仅支持恢复到空白目标，未覆盖任何记录。')
-      check(!(await db.read('images')).length&&!(await db.read('files')).length,'此浏览器已有附件，未覆盖。请在空白目标恢复。')
-      const journal={version:1,owner:crypt.randomUUID(),committed:false,before:{},after:{},images:{},files:{}}
+      for(const kind of stores)check(!(await db.read(kind)).length,'此浏览器已有附件或学习记录，未覆盖。请在空白目标恢复。')
+      const journal={version:2,owner:crypt.randomUUID(),committed:false,before:{},after:{},images:{},files:{},cases:{},explanations:{}}
       for(const[k,v]of Object.entries(payload.local)){journal.before[k]=before[k];journal.after[k]=await digest(v)}
-      for(const kind of ['images','files'])for(const row of payload[kind])journal[kind][row.id]=await digest(json(row))
+      for(const kind of stores)for(const row of payload[kind]||[])journal[kind][row.id]=await digest(json(row))
       check(json(readLocal())===json(before),'其他页面刚修改了记录，未导入。')
       storage.setItem(JOURNAL,json(journal));check(storage.getItem(JOURNAL)===json(journal),'无法保存恢复日志，未导入。')
       try{
-        await db.insert('images',payload.images,journal.owner);await db.insert('files',payload.files,journal.owner)
+        for(const kind of stores)await db.insert(kind,payload[kind]||[],journal.owner)
         check(json(readLocal())===json(before),'恢复期间其他页面修改了记录。')
         for(const[k,v]of Object.entries(payload.local))storage.setItem(k,v)
         for(const[k,v]of Object.entries(payload.local))check(storage.getItem(k)===v,'本机记录写入校验失败。')
-        for(const kind of ['images','files']){const actual=(await db.read(kind)).filter(row=>!(row.id===marker(journal.owner)&&row.backupOwner===journal.owner));check(actual.length===payload[kind].length&&actual.every(row=>payload[kind].some(expected=>row.id===expected.id&&json(row)===json(expected))),'附件写入校验失败。')}
+        for(const kind of stores){
+          const expected=new Map((payload[kind]||[]).map(row=>[row.id,row]))
+          const actual=(await db.read(kind)).filter(row=>!(row.id===marker(journal.owner)&&row.backupOwner===journal.owner))
+          check(actual.length===expected.size&&actual.every(row=>json(row)===json(expected.get(row.id))),'附件或学习记录写入校验失败。')
+        }
+        check(json(readLocal())===json({...before,...payload.local}),'校验期间其他页面修改了记录。')
         journal.committed=true;storage.setItem(JOURNAL,json(journal));check(storage.getItem(JOURNAL)===json(journal),'无法确认恢复提交状态。')
-        for(const kind of ['files','images'])await db.cleanup(kind,journal.owner)
+        for(const kind of [...stores].reverse())await db.cleanup(kind,journal.owner)
         storage.removeItem(JOURNAL);check(!storage.getItem(JOURNAL),'无法完成恢复日志清理。')
         return summarize(payload)
       }catch(error){let recovered;try{recovered=await recovery()}catch(_){fail('恢复或清理尚未完成。请保留备份文件并在此页重试恢复日志处理；未标记成功。')}if(recovered==='completed')return summarize(payload);fail('恢复失败，已回滚本次写入：'+error.message)}

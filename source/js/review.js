@@ -142,6 +142,48 @@
   const node = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text != null) el.textContent = String(text); return el }
   const button = (text, className, click) => { const el = node('button', className, text); el.type = 'button'; el.addEventListener('click', click); return el }
 
+  // 本机备份没有文章清单，只校验原始进度。复习页再按当前的卡片清单筛选队列。
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  const count = value => Number.isSafeInteger(value) && value >= 0
+  const date = value => (typeof value === 'string' || typeof value === 'number' || value instanceof Date) && Number.isFinite(new Date(value).getTime())
+  // Both storage and imports use the v1 format. Build a fresh object, and
+  // validate every queue/FSRS field before replacing any live state.
+  // daily.picks / daily.done came later; files exported before them still import.
+  const validCard = value => {
+    if (!record(value) || !date(value.due) || ![0, 1, 2, 3].includes(value.state) ||
+      !['elapsed_days', 'scheduled_days', 'reps', 'lapses', 'learning_steps'].every(key => count(value[key])) ||
+      !Number.isFinite(value.stability) || value.stability < 0 || !Number.isFinite(value.difficulty) || value.difficulty < 0 || value.difficulty > 10 ||
+      value.lapses > value.reps || (value.last_review != null && !date(value.last_review)) ||
+      (value.state !== 0 && (!value.reps || !value.stability || value.difficulty < 1 || value.last_review == null))) throw new Error('bad card')
+    const card = {
+      due: new Date(value.due).toISOString(), stability: value.stability, difficulty: value.difficulty,
+      elapsed_days: value.elapsed_days, scheduled_days: value.scheduled_days, reps: value.reps,
+      lapses: value.lapses, learning_steps: value.learning_steps, state: value.state
+    }
+    if (value.last_review != null) card.last_review = new Date(value.last_review).toISOString()
+    return card
+  }
+  const validateProgress = (value, seriesIds, byId) => {
+    if (!record(value) || value.v !== 1 || !record(value.cards) || !Array.isArray(value.series) || !value.series.length ||
+      !value.series.every(id => typeof id === 'string' && id.length) || !record(value.daily) ||
+      typeof value.daily.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.daily.date) || !date(value.daily.date) ||
+      new Date(value.daily.date).toISOString().slice(0, 10) !== value.daily.date ||
+      !count(value.daily.fresh) || !count(value.daily.extra)) throw new Error('bad progress')
+    const picks = value.daily.picks ?? [], done = value.daily.done ?? {}
+    if (!Array.isArray(picks) || picks.length > 1000 || !picks.every(id => typeof id === 'string') ||
+      !record(done) || !Object.values(done).every(rating => [1, 2, 3, 4].includes(rating))) throw new Error('bad progress')
+    const series = [...new Set(value.series)].filter(id => !seriesIds || seriesIds.includes(id))
+    return {
+      v: 1, cards: Object.fromEntries(Object.entries(value.cards).map(([id, card]) => [id, validCard(card)])),
+      series: series.length ? series : [...seriesIds],
+      daily: {
+        date: value.daily.date, fresh: value.daily.fresh, extra: value.daily.extra,
+        picks: [...new Set(picks)].filter(id => !byId || byId.has(id)),
+        done: Object.fromEntries(Object.entries(done).filter(([id]) => !byId || byId.has(id)))
+      }
+    }
+  }
+
   let lifetime = null, mountedRoot = null
   const mount = async () => {
     const root = document.getElementById('review-app')
@@ -168,46 +210,7 @@
     const byId = new Map(data.cards.map(card => [card.id, card]))
     const freshDay = () => ({ date: today(), fresh: 0, extra: 0, picks: [], done: {} })
     const empty = () => ({ v: 1, cards: {}, series: [...seriesIds], daily: freshDay() })
-    const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-    const count = value => Number.isSafeInteger(value) && value >= 0
-    const date = value => (typeof value === 'string' || typeof value === 'number' || value instanceof Date) && Number.isFinite(new Date(value).getTime())
-    // Both storage and imports use the v1 format. Build a fresh object, and
-    // validate every queue/FSRS field before replacing any live state.
-    // daily.picks / daily.done came later; files exported before them still import.
-    const validCard = value => {
-      if (!record(value) || !date(value.due) || ![0, 1, 2, 3].includes(value.state) ||
-        !['elapsed_days', 'scheduled_days', 'reps', 'lapses', 'learning_steps'].every(key => count(value[key])) ||
-        !Number.isFinite(value.stability) || value.stability < 0 || !Number.isFinite(value.difficulty) || value.difficulty < 0 || value.difficulty > 10 ||
-        value.lapses > value.reps || (value.last_review != null && !date(value.last_review)) ||
-        (value.state !== 0 && (!value.reps || !value.stability || value.difficulty < 1 || value.last_review == null))) throw new Error('bad card')
-      const card = {
-        due: new Date(value.due).toISOString(), stability: value.stability, difficulty: value.difficulty,
-        elapsed_days: value.elapsed_days, scheduled_days: value.scheduled_days, reps: value.reps,
-        lapses: value.lapses, learning_steps: value.learning_steps, state: value.state
-      }
-      if (value.last_review != null) card.last_review = new Date(value.last_review).toISOString()
-      return card
-    }
-    const validate = value => {
-      if (!record(value) || value.v !== 1 || !record(value.cards) || !Array.isArray(value.series) || !value.series.length ||
-        !value.series.every(id => typeof id === 'string' && id.length) || !record(value.daily) ||
-        typeof value.daily.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.daily.date) || !date(value.daily.date) ||
-        new Date(value.daily.date).toISOString().slice(0, 10) !== value.daily.date ||
-        !count(value.daily.fresh) || !count(value.daily.extra)) throw new Error('bad progress')
-      const picks = value.daily.picks ?? [], done = value.daily.done ?? {}
-      if (!Array.isArray(picks) || picks.length > 1000 || !picks.every(id => typeof id === 'string') ||
-        !record(done) || !Object.values(done).every(rating => [1, 2, 3, 4].includes(rating))) throw new Error('bad progress')
-      const series = [...new Set(value.series)].filter(id => seriesIds.includes(id))
-      return {
-        v: 1, cards: Object.fromEntries(Object.entries(value.cards).map(([id, card]) => [id, validCard(card)])),
-        series: series.length ? series : [...seriesIds],
-        daily: {
-          date: value.daily.date, fresh: value.daily.fresh, extra: value.daily.extra,
-          picks: [...new Set(picks)].filter(id => byId.has(id)),
-          done: Object.fromEntries(Object.entries(done).filter(([id]) => byId.has(id)))
-        }
-      }
-    }
+    const validate = value => validateProgress(value, seriesIds, byId)
     const read = () => {
       const value = JSON.parse(window.localStorage.getItem(STORE) || 'null')
       return value == null ? empty() : validate(value)
@@ -622,5 +625,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void mount() }, { once: true })
   else void mount()
 
-  window.NOIMPTY_REVIEW = Object.freeze({ mount })
+  window.NOIMPTY_REVIEW = Object.freeze({ mount, validateProgress })
 })()

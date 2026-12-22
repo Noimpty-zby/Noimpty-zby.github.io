@@ -69,6 +69,12 @@
     if (!object(value) || !Array.isArray(value.reviewQuestions) || value.reviewQuestions.length > 30) throw new Error('讲解记录无效。')
     return { id: id(value.id), revises: value.revises ? id(value.revises) : null, topic: text(value.topic, 300), source: source(value.source), explanation: text(value.explanation, 20000), feedback: text(value.feedback || '', 20000), reviewQuestions: value.reviewQuestions.map(q => text(q, 2000)), createdAt: date(value.createdAt), imported: value.imported === true }
   }
+  // 整包迁移也沿用错题导入的字段与校验规则。这里只检查数据，不打开数据库。
+  const validateRecord = (kind, row) => {
+    if (kind === 'cases') return cleanCase(row)
+    if (kind === 'explanations') return cleanExplanation(row)
+    throw new Error('学习记录类型无效。')
+  }
   let database = null, opening = null, fsrsLoading = null
   const open = () => {
     guard()
@@ -224,5 +230,5 @@
       attempts: records.reduce((n, item) => n + item.attempts.length, 0), explanations: explanations.length, dueExplanations: explanations.filter(item => item.reviewQuestions.length && !explanations.some(next => next.revises === item.id)).length,
       latestAt: [...records.map(item => item.updatedAt), ...explanations.map(item => item.createdAt)].sort().at(-1) || null }
   }
-  window.NOIMPTY_LEARNING_HISTORY = Object.freeze({ unlocked, canAdvance: (record, attemptId) => unlocked() && !!record && passesOriginal(record.attempts, record.attempts.find(item => item.id === attemptId)), get, list, summary, saveFailure, addAttempt, rate, recordExplanation, getExplanation: async key => { const values = await all('explanations'); return values.find(item => item.id === key) || null }, listExplanations: () => all('explanations'), exportData, importData })
+  window.NOIMPTY_LEARNING_HISTORY = Object.freeze({ unlocked, validateRecord, canAdvance: (record, attemptId) => unlocked() && !!record && passesOriginal(record.attempts, record.attempts.find(item => item.id === attemptId)), get, list, summary, saveFailure, addAttempt, rate, recordExplanation, getExplanation: async key => { const values = await all('explanations'); return values.find(item => item.id === key) || null }, listExplanations: () => all('explanations'), exportData, importData })
 })()

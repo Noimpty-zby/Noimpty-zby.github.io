@@ -5,6 +5,8 @@ import vm from 'node:vm'
 
 const source=readFileSync('source/js/nanaly-backup.js','utf8')
 const window={crypto:webcrypto,location:{origin:'https://old.example'}}
+const document={readyState:'loading',addEventListener(){}}
+for(const file of ['review','learning-history'])vm.runInNewContext(readFileSync('source/js/'+file+'.js','utf8'),{window,document,URL})
 vm.runInNewContext(source,{window,TextEncoder,TextDecoder,URL,Uint8Array,btoa,atob,console})
 const API=window.NANALY_BACKUP,clone=value=>JSON.parse(JSON.stringify(value)),pass='fixture-password-123'
 const workspace=()=>({v:1,activeId:'topic-main',sessions:[{id:'topic-main',title:'新的话题',titleSource:'local',messages:[],draft:'',pending:null,draftAttachments:[],draftFiles:[]}],memories:[],undo:null})
@@ -21,6 +23,7 @@ function fixture(){
     'nanaly-memory-v1':JSON.stringify({asks:[{t:'Private question',on:'Article',at:100}],posts:{Article:{n:1,at:100}},since:100}),
     'noimpty-schedule-cache-v1':JSON.stringify({days:{'2026-09-25':[{id:'task-one',text:'Unsent plan',done:false}]},_dirty:true,_base:{'2026-09-25':[{id:'task-one',text:'Old plan',done:false}]}}),
     'noimpty-learning-v1':JSON.stringify({version:1,persist:true,autoCheck:false,drafts:{c:{code:'int main(){}',stdin:'',tests:[],exercise:null}},history:[],backups:[]}),
+    'noimpty-review-v1':JSON.stringify({v:1,series:['dsa','go'],cards:{},daily:{date:'2026-12-22',fresh:0,extra:0,picks:['c13ea1bffd5a'],done:{}}}),
     'nanaly-agent-url':'https://api.noimpty-zby.cn',
     'nanaly.article-tasks.v1':JSON.stringify({v:1,tasks:[{repo:'Noimpty-zby/Noimpty-zby.github.io',id:'12345678-1234-1234-1234-123456789abc',kind:'article-links',path:'/2026/09/25/test/',mode:'github',state:'waiting',sessionId:'topic-main',startedAt:'2026-09-25T00:00:00Z',updatedAt:'2026-09-25T00:00:00Z',canRefresh:true,runId:123,runUrl:'https://github.com/Noimpty-zby/Noimpty-zby.github.io/actions/runs/123'}]}),
     'mao-play-v1':JSON.stringify({notes:[{kind:1,date:'2026-09-25'}],feeds:2,feedAt:100}),
@@ -28,7 +31,7 @@ function fixture(){
   },images:[clone(image)],files:[clone(file)]}
 }
 function environment(initial={},attachments={images:[],files:[]}){
-  const stored=new Map(Object.entries(initial)),data={images:clone(attachments.images),files:clone(attachments.files)},ops=[]
+  const stored=new Map(Object.entries(initial)),data={images:clone(attachments.images),files:clone(attachments.files),cases:clone(attachments.cases||[]),explanations:clone(attachments.explanations||[])},ops=[]
   const faults={set:null,insert:null,remove:null,read:null},storage={
     getItem:key=>stored.get(key)??null,
     setItem(key,value){ops.push(['set',key]);if(faults.set?.(key,value))throw Error('fixture quota failure');stored.set(key,String(value))},
@@ -45,6 +48,15 @@ function environment(initial={},attachments={images:[],files:[]}){
 let passed=0
 async function test(name,fn){await fn();passed++;console.log('  ✓ '+name)}
 
+await test('a locked or missing site gate never starts automatic recovery',async()=>{
+  const script=readFileSync('source/js/nanaly-backup-page.js','utf8')
+  for(const gate of [undefined,{unlocked:()=>false}]){
+    const status={}
+    const window={NOIMPTY_GATE:gate,NANALY_BACKUP:{create(){assert.fail('must not access local storage')}}}
+    vm.runInNewContext(script,{window,document:{getElementById:()=>status}})
+    assert.match(status.textContent,/解锁/)
+  }
+})
 await test('encrypted round trip includes ciphertext vault, chat/drafts/memory, dirty schedule and stored attachments across origins',async()=>{
   const payload=fixture(),old=environment(payload.local,payload),collected=await old.api.collect()
   assert.equal(collected.local['nanaly-vault-v1'],payload.local['nanaly-vault-v1']);assert.equal(old.ops.length,0)
@@ -111,6 +123,100 @@ await test('Python drafts, history and restore points survive encrypted backup a
   const target=environment(),decoded=await target.api.inspect(await old.api.seal(collected,pass),pass)
   await target.api.restore(decoded)
   assert.deepEqual(JSON.parse(target.stored.get('noimpty-learning-v1')),learning)
+})
+const progressKey='noimpty-review-v1'
+function withReviews(){
+  const original=fixture(),at=original.createdAt,card='c13ea1bffd5a'
+  original.local[progressKey]=JSON.stringify({v:1,series:['go'],cards:{
+    [card]:{due:at,last_review:at,state:2,elapsed_days:0,scheduled_days:1,reps:1,lapses:0,learning_steps:0,stability:2,difficulty:4}
+  },daily:{date:'2026-12-22',fresh:1,extra:0,picks:[card],done:{[card]:3}}})
+  original.cases=[{
+    id:'case:go-attempt',title:'Failed practice',createdAt:at,updatedAt:at,reviews:[],
+    attempts:[{id:'go-attempt',at,language:'go',code:'Private source code',result:{runId:'run-1',status:'compile_error'}}]
+  }]
+  original.explanations=[{id:'explanation-1',topic:'Topic',createdAt:at,explanation:'Legacy private explanation',reviewQuestions:[]}]
+  return original
+}
+await test('review scheduling, failed practice and old explanations round-trip, excluding generated question caches',async()=>{
+  const original=withReviews(),cache='noimpty-review-questions-v1'
+  const old=environment({...original.local,[cache]:'transient'},original),target=environment()
+  const snapshot=await old.api.collect()
+  assert.equal(Object.hasOwn(snapshot.local,cache),false)
+  const sealed=await old.api.seal(snapshot,pass)
+  for(const text of ['Private source code','Legacy private explanation','c13ea1bffd5a'])assert.ok(!sealed.includes(text))
+  const decoded=await target.api.inspect(sealed,pass)
+  const summary=await target.api.restore(decoded)
+  assert.deepEqual([summary.reviewed,summary.cases,summary.explanations],[1,1,1])
+  assert.deepEqual(Object.fromEntries(target.stored),clone(snapshot.local))
+  assert.equal(target.stored.get(progressKey),original.local[progressKey])
+  for(const kind of ['cases','explanations'])assert.deepEqual(target.data[kind],original[kind])
+})
+await test('bad ratings, unknown fields and malformed evidence are rejected before any write',async()=>{
+  const changes=[
+    p=>{p.local[progressKey]=p.local[progressKey].replace('"difficulty":4','"difficulty":11')},
+    p=>{p.local[progressKey]=p.local[progressKey].replace('"fresh":1','"fresh":1,"apiKey":"unexpected"')},
+    p=>{p.cases[0].attempts[0].result.status='accepted'},
+    p=>{p.cases[0].attempts[0].result.token='unexpected'},
+    p=>{p.cases[0].attempts[0].result.truncated='unexpected'},
+    p=>{p.cases[0].attempts[0].source={title:'source',url:'https://user:pass@old.example/learn/'}},
+    p=>{p.cases.push(clone(p.cases[0]))},
+    p=>{p.explanations[0].reviewQuestions=null},
+    p=>{delete p.cases}
+  ]
+  for(const change of changes){
+    const p=withReviews(),target=environment()
+    change(p)
+    await assert.rejects(target.api.restore(p))
+    assert.equal(target.ops.length,0)
+  }
+})
+await test('conflicting learning records block import, and a source change during collection blocks export',async()=>{
+  const p=withReviews()
+  for(const kind of ['cases','explanations']){
+    const target=environment({},{images:[],files:[],[kind]:p[kind]})
+    await assert.rejects(target.api.restore(p),/已有/)
+    assert.equal(target.ops.length,0)
+    assert.deepEqual(target.data[kind],p[kind])
+  }
+  const old=environment(p.local,p)
+  old.faults.read=kind=>{if(kind==='explanations')old.data.cases[0].title='Edited while exporting'}
+  await assert.rejects(old.api.collect(),/其他标签页改动/)
+})
+await test('an edit arriving during the last IndexedDB read blocks commit and is not overwritten',async()=>{
+  const target=environment(),p=withReviews()
+  const edit=fixture().local[progressKey]
+  target.faults.read=kind=>{
+    if(kind==='explanations'&&target.stored.has(progressKey))target.stored.set(progressKey,edit)
+  }
+  await assert.rejects(target.api.restore(p),/尚未完成/)
+  assert.equal(target.stored.get(progressKey),edit)
+  assert.equal(JSON.parse(target.stored.get(API.JOURNAL)).committed,false)
+})
+await test('failed evidence restore rolls back attachments and mistakes, including after interrupted cleanup',async()=>{
+  const target=environment()
+  target.faults.insert='explanations';target.faults.remove='cases'
+  await assert.rejects(target.api.restore(withReviews()),/尚未完成/)
+  assert.equal(target.api.pending(),true)
+  assert.ok(!target.stored.get(API.JOURNAL).includes('Private source code'))
+  target.faults.remove=null
+  assert.equal(await target.create().recover(),'rolled-back')
+  assert.equal(target.stored.size,0)
+  assert.deepEqual(target.data,{images:[],files:[],cases:[],explanations:[]})
+})
+await test('legacy backups and pending v1 journals still work without the new history fields',async()=>{
+  const p=fixture(),target=environment()
+  delete p.local[progressKey]
+  await target.api.restore(await target.api.inspect(await target.api.seal(p,pass),pass))
+  assert.deepEqual(Object.fromEntries(target.stored),p.local)
+  const legacy=environment()
+  legacy.faults.insert='files';legacy.faults.remove='images'
+  await assert.rejects(legacy.api.restore(p),/尚未完成/)
+  const journal=JSON.parse(legacy.stored.get(API.JOURNAL))
+  journal.version=1;delete journal.cases;delete journal.explanations
+  legacy.stored.set(API.JOURNAL,JSON.stringify(journal))
+  legacy.faults.remove=null
+  assert.equal(await legacy.create().recover(),'rolled-back')
+  assert.equal(legacy.stored.size,0)
 })
 await test('backend session credentials are excluded from local backups and rejected on import',async()=>{
   const key='nanaly-agent-session-v1',secret='private-backend-token-must-not-export'

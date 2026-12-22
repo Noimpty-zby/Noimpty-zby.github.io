@@ -1,14 +1,21 @@
 ;(() => {
   'use strict'
   const $=id=>document.getElementById(id), status=$('backup-status'), summary=$('backup-summary')
+  // 解锁后页面会重载。登录前不要读取本机数据，也不要自动处理未完成的恢复。
+  const unlocked=()=>window.NOIMPTY_GATE?.unlocked?.()===true
+  if(!unlocked()){
+    status.textContent='请先解锁本站。若未出现暗号输入框，请刷新后重试。'
+    return
+  }
   let api,verified=null,busy=false,lastURL='',lastFile=null
-  const available=()=>{if(window.NOIMPTY_GATE&&!window.NOIMPTY_GATE.unlocked())throw new Error('请先输入站点暗号。');if(!api)throw new Error('浏览器未允许本机存储。')}
+  const available=()=>{if(!unlocked())throw new Error('请先输入站点暗号。');if(!api)throw new Error('浏览器未允许本机存储。')}
   const message=text=>{status.textContent=text}
   const details=payload=>{
     const s=window.NANALY_BACKUP.summarize(payload);summary.replaceChildren()
     const p=text=>{const n=document.createElement('p');n.textContent=text;summary.append(n)}
     p('来源：'+s.sourceOrigin+' · '+new Date(s.createdAt).toLocaleString())
     p(`${s.sessions} 个话题 · ${s.messages} 条消息 · ${s.memories} 条确认记忆 · ${s.images} 张图片 · ${s.files} 份站内文件`)
+    p(`${s.reviewed} 张卡有复习进度 · ${s.cases} 个错题现场 · ${s.explanations} 条旧讲解`)
     p('密钥保险箱：'+(s.vault?'包含原密文，仍使用原保险箱密码解锁':'未包含'))
     p('记录：'+s.keys.map(key=>window.NANALY_BACKUP.LABELS[key]).join('、'))
     if(s.endpoints.length)p('恢复后使用的接口地址：'+s.endpoints.join('、'))

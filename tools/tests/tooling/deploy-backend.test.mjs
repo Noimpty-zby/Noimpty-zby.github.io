@@ -287,3 +287,38 @@ test('deploy help and invalid arguments cannot start tests, access Git or connec
     assert.equal(existsSync(calls), false, JSON.stringify(args) + ' ran a deployment command')
   }
 })
+
+test('an interrupted public health check retries only the GET and never replays deployment', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'deploy-public-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const calls = path.join(dir, 'calls')
+  const stubs = {
+    git: 'case "$1" in rev-parse) echo abc123def456 ;; archive) echo archive ;; esac',
+    node: 'exit 0',
+    ssh: 'cat >/dev/null; echo ssh >> "$DEPLOY_CALLS"',
+    sleep: 'exit 0',
+    curl: `echo curl >> "$DEPLOY_CALLS"
+case "$MODE" in
+  offline) exit 35 ;;
+  temporary) if [ "$(grep -c curl "$DEPLOY_CALLS")" -lt 2 ]; then echo partial; exit 35; fi ;;
+  stale) echo '{"build":"old","runner":{"ready":true}}'; exit 0 ;;
+esac
+echo '{"build":"abc123def456","runner":{"ready":true}}'`
+  }
+  for (const [name, body] of Object.entries(stubs)) {
+    const file = path.join(dir, name)
+    writeFileSync(file, '#!/bin/sh\n' + body + '\n')
+    chmodSync(file, 0o755)
+  }
+  for (const [mode, attempts] of [['temporary', 2], ['offline', 3], ['stale', 1]]) {
+    writeFileSync(calls, '')
+    const r = spawnSync('bash', [path.resolve('tools/deploy/backend.sh')], {
+      encoding: 'utf8', timeout: 4000,
+      env: { ...process.env, PATH: dir + ':' + process.env.PATH, DEPLOY_CALLS: calls, MODE: mode }
+    })
+    assert.equal(r.status === 0, mode === 'temporary', r.stdout + r.stderr)
+    assert.equal(readFileSync(calls, 'utf8'), 'ssh\n' + 'curl\n'.repeat(attempts))
+    if (mode === 'offline') assert.match(r.stderr, /服务器已切换/)
+    assert.doesNotMatch(r.stdout, /partial/)
+  }
+})

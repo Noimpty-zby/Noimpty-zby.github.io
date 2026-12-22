@@ -49,13 +49,22 @@ remote="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; cat > \"\$d/a.tgz\"
 remote+=" tar -xzf \"\$d/a.tgz\" -C \"\$d\" tools/deploy/backend-remote.sh;"
 remote+=" sudo -n bash \"\$d/tools/deploy/backend-remote.sh\" \"\$d/a.tgz\" $build $tag $full < /dev/null"
 git archive --format=tar.gz HEAD "${paths[@]}" |
-  ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$known" -o StrictHostKeyChecking=yes "$host" "$remote"
+  ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$known" -o StrictHostKeyChecking=yes \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "$host" "$remote"
 
 echo "▸ 从公网复查 $api"
-health=$(curl -fsS -m 20 "$api/api/health")
+# 镜像构建、验收和切换均已完成。只重试公网 GET，每次丢弃上次收到的残缺响应。
+for attempt in 1 2 3; do
+  if health=$(curl -fsS -m 20 "$api/api/health"); then break; fi
+  if [ "$attempt" = 3 ]; then
+    echo "✗ 服务器已切换到 $build 且本机自检通过，公网复查连续失败。请单独复查 $api/api/health。" >&2
+    exit 1
+  fi
+  sleep "$attempt"
+done
 if echo "$health" | grep -q "\"build\":\"$build\"" && echo "$health" | grep -q '"ready":true'; then
   echo "✓ 部署完成：线上是 $build，执行环境就绪。"
 else
-  echo "✗ 服务器那边报告成功，但公网健康检查对不上：$health" >&2
+  echo "✗ 服务器已切换到 $build，但公网返回的版本或执行器状态不符。请复查 $api/api/health。" >&2
   exit 1
 fi

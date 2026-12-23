@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="414" viewBox="0 0 600 414" role="img" aria-labelledby="title desc">
+  <title id="title">清空色值和删除颜色之后，分别查询 red</title>
+  <desc id="desc">左表包含 red 和 green，red 对应空字符串。右表只有 green。查询 red，两边的 hex 都是空字符串，左边的 ok 为 true，右边为 false。</desc>
+  <rect width="600" height="414" rx="18" fill="#faf5ea"/>
+  <g fill="#fffdf8" stroke="#928679" stroke-width="2">
+    <rect x="20" y="75" width="268" height="122" rx="12"/>
+    <rect x="312" y="136" width="268" height="61" rx="12"/>
+    <path d="M20 136H288 M135 75V197 M427 136V197"/>
+    <rect x="20" y="273" width="268" height="119" rx="12" fill="#e1f0e8" stroke="#579086"/>
+    <rect x="312" y="273" width="268" height="119" rx="12" fill="#fbeed7" stroke="#bb8555"/>
+  </g>
+  <g fill="#00ff00" stroke="#347165" stroke-width="2">
+    <circle cx="44" cy="166" r="10"/>
+    <circle cx="336" cy="166" r="10"/>
+  </g>
+  <circle cx="44" cy="105" r="10" fill="none" stroke="#786958" stroke-width="2" stroke-dasharray="4 3"/>
+  <g font-family="sans-serif" text-anchor="middle" font-size="26" font-weight="bold" fill="#302d28">
+    <text x="154" y="49" text-anchor="middle">清空色值</text>
+    <text x="446" y="49" text-anchor="middle">删除颜色</text>
+  </g>
+  <g font-family="monospace" font-size="23" text-anchor="middle" fill="#302d28">
+    <text x="93" y="113" text-anchor="middle">red</text>
+    <text x="211" y="113" text-anchor="middle">""</text>
+    <text x="93" y="174" text-anchor="middle">green</text>
+    <text x="211" y="174" text-anchor="middle">#00ff00</text>
+    <text x="385" y="174" text-anchor="middle">green</text>
+    <text x="503" y="174" text-anchor="middle">#00ff00</text>
+    <text x="300" y="243" font-size="25" text-anchor="middle">hex, ok := colors["red"]</text>
+    <g font-size="25">
+      <text x="154" y="317" text-anchor="middle">hex = ""</text>
+      <text x="446" y="317" text-anchor="middle">hex = ""</text>
+      <text x="154" y="366" text-anchor="middle" font-weight="bold" fill="#255f55">ok = true</text>
+      <text x="446" y="366" text-anchor="middle" font-weight="bold" fill="#884922">ok = false</text>
+    </g>
+  </g>
+  <path d="M66 210v47m-8-9 8 9 8-9M534 210v47m-8-9 8 9 8-9" fill="none" stroke="#655d52" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5"/>
+</svg>

@@ -351,3 +351,5 @@ saved.hand = slices.Clone(current.hand)
 *表 2　这里假定指针、map 和通道都不为 `nil`，且下标有效。详见 Go 规范中[值的表示](https://go.dev/ref/spec#Representation_of_values)一节。*
 
 回到开头，`p.firstName = "Jim"` 给值接收者自己的字段赋了新值，所以 `alex` 仍叫 Alex。换成指针接收者以后，赋值写到了 `alex` 的字段里。而 `shuffle` 从一开始交换的就是底层数组里的两张牌，哪怕接收者只拿到一份切片副本，也能把手里的牌洗乱。
+
+[下一章](/2026/12/23/Go-Chapter5-Maps/)把通讯录里的 `map[string]Person` 换成调色板里的 `map[string]Color`。如果用户想收藏一种还没填色值的颜色，程序怎么区分「色值留空」和「根本没有这种颜色」？

@@ -36,20 +36,20 @@
     ]
   },
   "/2026/08/09/UE5-ActionRoguelike-Assignment1/": {
-    "hash": "291dd9dc49d6ec4d",
+    "hash": "cb85318dfe997bdb",
     "title": "UE5 C++ 作业一复盘：角色跳跃与爆炸桶，从需求到状态机再到代码",
     "notes": [
       {
-        "anchor": "真正的执行发生在别处。ACharacter::CheckJu",
-        "text": "前提：CheckJumpInput 只在有 PlayerController 的本地角色上跑，模拟代理不执行这段。"
+        "anchor": "而这里最终使用的是 ETriggerEvent::Start",
+        "text": "这里说两种写法可靠性不同，但差别要到 1.3 节才讲，读者容易在这里就以为可以互换。"
       },
       {
-        "anchor": "Jump() 内部只是重复地设置同一个 true，它是幂等的",
-        "text": "「只有别人改资产才触发」这点值得展开：本质是输入事件类型与逻辑幂等性不匹配。"
+        "anchor": "这是一个普通的 C++ 类，而不是 UE 类。它没有基类，没",
+        "text": "漏掉反射宏后编译能过，但组件和属性在蓝图里全失效，这个坑新手几乎一定会踩。"
       },
       {
-        "anchor": "这样做的后果是，UBT 能够编译它（因为它是合法的 C++ ",
-        "text": "补充坑：UHT 静默失败时 UPROPERTY 仍能编译，但序列化和 GC 引用也一并失效，不只是蓝图不可见。"
+        "anchor": "单个桶的开销可以忽略不计。但如果关卡里放了 200 个桶，每",
+        "text": "200 个桶每帧的空调度在 profiler 里是均匀的低开销，没有热点，确实难定位，测的时候要按总量看。"
       }
     ]
   },
@@ -72,38 +72,38 @@
     ]
   },
   "/2026/08/07/UE5-ActionRoguelike-Chapter2/": {
-    "hash": "9033ddf184660ed6",
+    "hash": "b56da86d5ae0cd7c",
     "title": "UE5 C++ 第二章复盘：从一次点击到一发法球的完整远程攻击链路",
     "notes": [
       {
         "anchor": "GENERATED_BODY() 是 UHT（UnrealH",
-        "text": "generated.h 必须是最后一个 include，否则 UHT 生成的代码位置错乱，报错往往指向别处。"
+        "text": "这条「必须放最后」的限制只在头文件里成立，如果 include 后面还跟着别的内容，UHT 会报错。"
       },
       {
-        "anchor": "半径 16 是一个凭手感调出来的值，它同时决定了两件事情。一",
-        "text": "半径 16 还隐含一个前提：它和胶囊体半径的比值决定了出膛即自爆的临界距离。"
+        "anchor": "为什么要用 Preset，而不是逐项手动设置呢？因为预设是一",
+        "text": "改 Preset 只影响之后加载或新建的组件，已经存进关卡和蓝图里的旧配置不会自动跟着变。"
       },
       {
-        "anchor": "括号里留空并不代表这个宏没有生效。即使 UFUNCTION(",
-        "text": "补一句：空 UFUNCTION() 仍进反射，但没 BlueprintCallable 就不进蓝图节点菜单。"
+        "anchor": "Destroy() 并不会立即释放内存，而是把 Actor ",
+        "text": "PendingKill 在新版本里逐渐被 IsValid 和弱引用取代，Destroy 后别再用裸指针访问这个 Acto"
       }
     ]
   },
   "/2026/08/11/UE5-ActionRoguelike-Chapter3/": {
-    "hash": "bc7168843a6d5a7b",
+    "hash": "cd791dfe5b484ff2",
     "title": "UE5 C++ 第三章复盘：从每帧筛选目标到接口解耦的完整交互系统",
     "notes": [
       {
-        "anchor": "这样做的代价是，PC 自己并没有世界位置（它并不在关卡里），",
-        "text": "前提是 PC 必须已 Possess 了 Pawn，否则 GetPawn() 返回 nullptr，这里会直接崩。"
+        "anchor": "接下来是关键的一点，APlayerController 不能",
+        "text": "这里的前提是 PC 由引擎在运行时生成，如果关卡里手动放了一个 PlayerStart 之外的 PC，这个等价关系就不成"
       },
       {
-        "anchor": "这里使用 GetSafeNormal()，而不是 GetNo",
-        "text": "GetSafeNormal 默认容差也是 1e-4 量级，长度小于它才归零，不是只有精确零向量才触发。"
+        "anchor": "DrawDebugString 有一个特殊之处，它并不是直接",
+        "text": "Duration 传 0 时文字只显示一帧，所以这一帧的 Tick 顺序或 HUD 未就绪时，文字会闪一下甚至不出现。"
       },
       {
-        "anchor": "FInterpConstantTo 的含义是「每秒匀速前进 ",
-        "text": "前提是 InterpSpeed 不为 0，否则 FInterpConstantTo 会一直停在起点，永远到不了 Targ"
+        "anchor": "如果换成 FInterpTo，由于 IsNearlyEqua",
+        "text": "指数逼近的拖尾时长取决于容差和速度，实际要空转多少帧得看差值衰减速度，原文没给具体数字。"
       }
     ]
   },
@@ -270,20 +270,20 @@
     ]
   },
   "/2026/08/20/UE5-ActionRoguelike-Assignment2/": {
-    "hash": "ff4b277d2ef6a548",
+    "hash": "ad22169f6374fbc1",
     "title": "UE5 C++ 作业二复盘：黑洞弹与传送弹，从旧账清理到弹丸基类",
     "notes": [
       {
         "anchor": "本次作业未使用地形，因此在使用 TeleportTo 时，地",
-        "text": "前提是没地形；有地形时 TeleportTo 会走碰撞检测，结论可能相反。"
+        "text": "TeleportTo 失败时只返回 false，调用方若没检查返回值，角色会卡在原地却毫无提示。"
       },
       {
-        "anchor": "ensure 默认在整个进程里只触发一次（ensureAlw",
-        "text": "ensure 只在开发构建生效，Shipping 里同样被编译掉，别当运行时守卫。"
+        "anchor": "CastChecked 中的断言在 Shipping 构建里",
+        "text": "Shipping 下断言消失，意味着这类配置错误一旦漏到线上，表现就是按键全无反应且没有日志。"
       },
       {
         "anchor": "黑洞类上就有一个拼写错误，TEXT(\"RadiaForceC",
-        "text": "组件名是蓝图覆盖的挂载键，改名即丢配置，这条经验比作业本身值钱。"
+        "text": "既然字符串已进蓝图，改名前先确认有没有 CoreRedirects 能兜底，否则覆盖值会静默丢失。"
       }
     ]
   },
